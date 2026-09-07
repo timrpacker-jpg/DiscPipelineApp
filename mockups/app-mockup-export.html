@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Export</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --text-dim: #6e6e73;
+    --text-faint: #a1a1a6;
+    --accent: #0071e3;
+    --accent-soft: #e8f2fd;
+    --line: #e5e5e7;
+    --sans: -apple-system, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stepper {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 30px; padding: 6px;
+    background: var(--card); border-radius: 100px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+    flex-shrink: 0;
+  }
+  .step { padding: 7px 18px; border-radius: 100px; font-size: 13px; font-weight: 590; color: var(--text-faint); }
+  .step.current { background: var(--accent); color: white; }
+
+  .stage {
+    flex: 1;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .card {
+    width: 520px;
+    background: var(--card);
+    border-radius: 24px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05), 0 1px 3px rgba(0,0,0,0.04);
+    padding: 32px 36px 28px 36px;
+  }
+
+  .card-heading { font-size: 20px; font-weight: 650; letter-spacing: -0.3px; margin-bottom: 4px; }
+  .card-sub { font-size: 13.5px; color: var(--text-dim); margin-bottom: 26px; }
+  .card-sub b { color: var(--text); font-weight: 600; }
+
+  .section-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-faint);
+    letter-spacing: 0.4px;
+    margin-bottom: 10px;
+    margin-top: 22px;
+  }
+  .section-label:first-of-type { margin-top: 0; }
+
+  /* Format segmented control */
+  .format-toggle {
+    display: flex;
+    background: var(--bg);
+    border-radius: 12px;
+    padding: 4px;
+    gap: 2px;
+  }
+  .format-opt {
+    flex: 1;
+    text-align: center;
+    padding: 9px 0;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .format-opt.selected {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  }
+
+  /* Quality options */
+  .quality-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .quality-row {
+    background: var(--card);
+    padding: 13px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+  }
+  .quality-radio {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 1.5px solid var(--line);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .quality-radio.selected {
+    border-color: var(--accent);
+  }
+  .quality-radio.selected::after {
+    content: '';
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .quality-text { flex: 1; }
+  .quality-name { font-size: 14.5px; font-weight: 600; }
+  .quality-desc { font-size: 12px; color: var(--text-faint); margin-top: 1px; }
+  .quality-size { font-size: 12.5px; color: var(--text-faint); font-weight: 500; white-space: nowrap; }
+  .quality-row.selected .quality-size { color: var(--accent); font-weight: 600; }
+
+  /* Destination */
+  .dest-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--bg);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+  .dest-icon {
+    width: 34px; height: 34px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .dest-text { flex: 1; min-width: 0; }
+  .dest-label { font-size: 11.5px; color: var(--text-faint); }
+  .dest-path { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dest-change { font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; flex-shrink: 0; }
+
+  .btn-primary {
+    width: 100%;
+    background: var(--accent);
+    color: white;
+    border: none;
+    padding: 14px;
+    border-radius: 14px;
+    font-weight: 600;
+    font-size: 15px;
+    cursor: pointer;
+    font-family: var(--sans);
+    margin-top: 24px;
+  }
+  .btn-primary:hover { background: #0077ed; }
+
+  .est-line {
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-faint);
+    margin-top: 10px;
+  }
+</style>
+</head>
+<body>
+
+  <div class="stepper">
+    <div class="step">Rip</div>
+    <div class="step">Trim</div>
+    <div class="step current">Export</div>
+  </div>
+
+  <div class="stage">
+    <div class="card">
+      <div class="card-heading">Export 3 Files</div>
+      <div class="card-sub"><b>The Matrix</b>, <b>The Matrix Reloaded</b>, <b>The Matrix Revolutions</b></div>
+
+      <div class="section-label">FORMAT</div>
+      <div class="format-toggle">
+        <div class="format-opt">MP4</div>
+        <div class="format-opt">MOV</div>
+        <div class="format-opt selected">MKV</div>
+      </div>
+
+      <div class="section-label">QUALITY</div>
+      <div class="quality-list">
+        <div class="quality-row selected">
+          <div class="quality-radio selected"></div>
+          <div class="quality-text">
+            <div class="quality-name">Full Lossless</div>
+            <div class="quality-desc">Original frame rate &amp; settings, nothing re-encoded</div>
+          </div>
+          <div class="quality-size">142 GB</div>
+        </div>
+        <div class="quality-row">
+          <div class="quality-radio"></div>
+          <div class="quality-text">
+            <div class="quality-name">High</div>
+            <div class="quality-desc">Visually identical, much smaller</div>
+          </div>
+          <div class="quality-size">~38 GB</div>
+        </div>
+        <div class="quality-row">
+          <div class="quality-radio"></div>
+          <div class="quality-text">
+            <div class="quality-name">Medium</div>
+            <div class="quality-desc">Great for most TVs and devices</div>
+          </div>
+          <div class="quality-size">~19 GB</div>
+        </div>
+        <div class="quality-row">
+          <div class="quality-radio"></div>
+          <div class="quality-text">
+            <div class="quality-name">Small</div>
+            <div class="quality-desc">Best for phones &amp; limited storage</div>
+          </div>
+          <div class="quality-size">~8 GB</div>
+        </div>
+      </div>
+
+      <div class="section-label">SAVE TO</div>
+      <div class="dest-row">
+        <div class="dest-icon">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#0071e3" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+        </div>
+        <div class="dest-text">
+          <div class="dest-label">Folder</div>
+          <div class="dest-path">Movies</div>
+        </div>
+        <div class="dest-change">Change</div>
+      </div>
+
+      <button class="btn-primary">Export</button>
+      <div class="est-line">About 3 hours 40 minutes · 142 GB total</div>
+    </div>
+  </div>
+
+</body>
+</html>

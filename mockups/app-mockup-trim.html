@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Trim</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --text-dim: #6e6e73;
+    --text-faint: #a1a1a6;
+    --accent: #0071e3;
+    --accent-soft: #e8f2fd;
+    --line: #e5e5e7;
+    --seg-a: #0071e3;
+    --seg-b: #34c759;
+    --seg-c: #af52de;
+    --sans: -apple-system, 'SF Pro Display', 'Inter', 'Segoe UI', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stepper {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 20px; padding: 6px;
+    background: var(--card); border-radius: 100px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+    flex-shrink: 0;
+  }
+  .step { padding: 7px 18px; border-radius: 100px; font-size: 13px; font-weight: 590; color: var(--text-faint); }
+  .step.current { background: var(--accent); color: white; }
+
+  .workspace {
+    flex: 1;
+    width: 100%;
+    max-width: 1180px;
+    display: flex;
+    gap: 18px;
+    padding: 20px 24px;
+    min-height: 0;
+  }
+
+  /* ---- Sources sidebar ---- */
+  .sources {
+    width: 240px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sources-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-faint);
+    padding: 0 4px;
+  }
+  .source-card {
+    background: var(--card);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    cursor: pointer;
+    border: 2px solid transparent;
+  }
+  .source-card.active {
+    border-color: var(--accent);
+  }
+  .source-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: linear-gradient(145deg, #3a3a3c, #1d1d1f);
+    flex-shrink: 0;
+  }
+  .source-info { flex: 1; min-width: 0; }
+  .source-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .source-meta { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
+  .source-added {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--seg-b);
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .source-added svg { width: 10px; height: 10px; }
+
+  .add-disc-btn {
+    background: transparent;
+    border: 1.5px dashed var(--text-faint);
+    border-radius: 16px;
+    padding: 12px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  /* ---- Center editor ---- */
+  .editor {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  .preview {
+    flex: 1;
+    background: #0d0d0e;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    min-height: 260px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .preview-play {
+    width: 56px; height: 56px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.14);
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(6px);
+  }
+  .preview-caption {
+    position: absolute;
+    bottom: 14px; left: 18px;
+    color: rgba(255,255,255,0.7);
+    font-size: 12px;
+    font-family: 'SF Mono', monospace;
+  }
+
+  .scrub-card {
+    background: var(--card);
+    border-radius: 18px;
+    padding: 16px 18px 14px 18px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    flex-shrink: 0;
+  }
+  .scrub-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .scrub-title { font-size: 13px; font-weight: 600; }
+  .scrub-time { font-size: 12px; color: var(--text-faint); font-family: 'SF Mono', monospace; }
+  .tool-btns { display: flex; gap: 6px; }
+  .tool-btn {
+    width: 30px; height: 30px;
+    border-radius: 9px;
+    background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .tool-btn.danger { color: #ff3b30; }
+
+  .timeline {
+    position: relative;
+    height: 46px;
+    background: var(--bg);
+    border-radius: 10px;
+    overflow: visible;
+    display: flex;
+  }
+  .seg {
+    height: 100%;
+    position: relative;
+    border-right: 1px solid rgba(255,255,255,0.5);
+  }
+  .seg.kept { background: var(--accent); opacity: 0.35; }
+  .seg.kept.selected { opacity: 1; z-index: 2; }
+  .seg.discarded {
+    background: repeating-linear-gradient(45deg, #e5e5e7, #e5e5e7 5px, #ededee 5px, #ededee 10px);
+  }
+  .trim-handle {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    width: 9px;
+    cursor: ew-resize;
+    z-index: 3;
+  }
+  .trim-handle.left {
+    left: -2px;
+    border-left: 4px solid #ff3b30;
+    border-top: 4px solid #ff3b30;
+    border-bottom: 4px solid #ff3b30;
+    border-radius: 3px 0 0 3px;
+  }
+  .trim-handle.right {
+    right: -2px;
+    border-right: 4px solid #ff3b30;
+    border-top: 4px solid #ff3b30;
+    border-bottom: 4px solid #ff3b30;
+    border-radius: 0 3px 3px 0;
+  }
+
+  .nudge-popover {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    margin-bottom: 9px;
+    background: white;
+    border-radius: 9px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.18);
+    display: flex;
+    padding: 3px;
+    gap: 2px;
+    z-index: 5;
+  }
+  .nudge-popover::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: white;
+  }
+  .nudge-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ff3b30;
+    cursor: pointer;
+  }
+  .nudge-btn:hover { background: var(--bg); }
+  .playhead {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 3px;
+    background: var(--seg-b);
+    left: 38%;
+  }
+  .playhead::before {
+    content: '';
+    position: absolute;
+    top: -4px;
+    left: -4.5px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--seg-b);
+  }
+  .nudge-btn.green { color: var(--seg-b); }
+
+  /* ---- Output sequence, bottom ---- */
+  .output-strip {
+    width: 100%;
+    max-width: 1180px;
+    padding: 0 24px 22px 24px;
+    flex-shrink: 0;
+  }
+  .output-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-faint);
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .output-track {
+    background: var(--card);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    overflow-x: auto;
+  }
+  .chip {
+    background: var(--bg);
+    border-radius: 12px;
+    padding: 9px 13px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    min-width: 150px;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .chip-a { background: var(--seg-a); }
+  .chip-b { background: var(--seg-b); }
+  .chip-c { background: var(--seg-c); }
+  .chip-text { flex: 1; }
+  .chip-name { font-size: 12.5px; font-weight: 600; }
+  .chip-dur { font-size: 11px; color: var(--text-faint); }
+  .chip-handle { color: var(--text-faint); font-size: 14px; }
+  .chip-plus {
+    width: 34px; height: 34px;
+    border-radius: 10px;
+    border: 1.5px dashed var(--text-faint);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-faint);
+    flex-shrink: 0;
+    font-size: 16px;
+  }
+  .chip-arrow { color: var(--text-faint); flex-shrink: 0; }
+  .chip.selected {
+    border: 2px solid var(--accent);
+    background: var(--accent-soft);
+  }
+
+  /* ---- Output mode toggle ---- */
+  .output-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .output-toggle {
+    display: flex;
+    background: var(--line);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .toggle-opt {
+    padding: 6px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .toggle-opt.selected {
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .output-summary {
+    font-size: 12px;
+    color: var(--text-faint);
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+
+  <div class="stepper">
+    <div class="step">Rip</div>
+    <div class="step current">Trim</div>
+    <div class="step">Export</div>
+  </div>
+
+  <div class="workspace">
+    <div class="sources">
+      <div class="sources-label">SOURCE SEGMENTS</div>
+
+      <div class="source-card active">
+        <div class="source-thumb"></div>
+        <div class="source-info">
+          <div class="source-name">The Matrix</div>
+          <div class="source-meta">2:16:14</div>
+        </div>
+        <div class="source-added">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+      </div>
+
+      <div class="source-card">
+        <div class="source-thumb"></div>
+        <div class="source-info">
+          <div class="source-name">The Matrix Reloaded</div>
+          <div class="source-meta">2:18:32</div>
+        </div>
+      </div>
+
+      <div class="source-card">
+        <div class="source-thumb"></div>
+        <div class="source-info">
+          <div class="source-name">The Matrix Revolutions</div>
+          <div class="source-meta">2:09:03</div>
+        </div>
+      </div>
+
+      <div class="add-disc-btn">+ Rip Another Disc</div>
+      <div class="add-disc-btn">+ Add Video Files from PC</div>
+    </div>
+
+    <div class="editor">
+      <div class="preview">
+        <div class="preview-play">
+          <svg viewBox="0 0 24 24" fill="white" width="22" height="22"><path d="M8 5v14l11-7z"/></svg>
+        </div>
+        <div class="preview-caption">00:41:12 / 2:16:14</div>
+      </div>
+
+      <div class="scrub-card">
+        <div class="scrub-toolbar">
+          <div>
+            <div class="scrub-title">The Matrix</div>
+            <div class="scrub-time">00:41:12</div>
+          </div>
+          <div class="tool-btns">
+            <div class="tool-btn" title="Split at playhead">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#1d1d1f" stroke-width="2"><path d="M6 9l12 12M18 9L6 21M9 3h6M12 3v4"/></svg>
+            </div>
+            <div class="tool-btn" title="Select multiple">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#1d1d1f" stroke-width="2"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><path d="M6.5 16.5l2 2 4-4"/></svg>
+            </div>
+            <div class="tool-btn danger" title="Delete segment">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#ff3b30" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+            </div>
+          </div>
+        </div>
+        <div class="timeline">
+          <div class="seg discarded" style="width: 4%;"></div>
+          <div class="seg kept" style="width: 30%;"></div>
+          <div class="seg discarded" style="width: 8%;"></div>
+          <div class="seg kept selected" style="width: 46%; position: relative;">
+            <div class="trim-handle left">
+              <div class="nudge-popover">
+                <div class="nudge-btn" title="Back one frame (←)">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg>
+                </div>
+                <div class="nudge-btn" title="Forward one frame (→)">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>
+                </div>
+              </div>
+            </div>
+            <div class="trim-handle right"></div>
+          </div>
+          <div class="seg discarded" style="width: 12%;"></div>
+          <div class="playhead">
+            <div class="nudge-popover">
+              <div class="nudge-btn green" title="Back one frame (←)">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg>
+              </div>
+              <div class="nudge-btn green" title="Forward one frame (→)">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="output-strip">
+    <div class="output-header">
+      <div class="output-toggle">
+        <div class="toggle-opt">One Merged File</div>
+        <div class="toggle-opt selected">One File Per Segment</div>
+      </div>
+      <div class="output-summary">3 files · 6:38:47 total</div>
+    </div>
+
+    <div class="output-track">
+      <div class="chip selected">
+        <div class="chip-dot chip-a"></div>
+        <div class="chip-text">
+          <div class="chip-name">The Matrix</div>
+          <div class="chip-dur">2:12:40 (trimmed)</div>
+        </div>
+        <div class="chip-handle">⠿</div>
+      </div>
+      <div class="chip-arrow">→</div>
+      <div class="chip">
+        <div class="chip-dot chip-b"></div>
+        <div class="chip-text">
+          <div class="chip-name">The Matrix Reloaded</div>
+          <div class="chip-dur">2:18:32 (full)</div>
+        </div>
+        <div class="chip-handle">⠿</div>
+      </div>
+      <div class="chip-arrow">→</div>
+      <div class="chip">
+        <div class="chip-dot chip-c"></div>
+        <div class="chip-text">
+          <div class="chip-name">The Matrix Revolutions</div>
+          <div class="chip-dur">2:07:35 (trimmed)</div>
+        </div>
+        <div class="chip-handle">⠿</div>
+      </div>
+      <div class="chip-plus">+</div>
+    </div>
+  </div>
+
+</body>
+</html>
