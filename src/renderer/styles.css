@@ -1,0 +1,288 @@
+/* Shared design language — lifted from the approved mockups.
+   Apple-style: light ground, white cards, one blue accent, SF type. */
+
+:root {
+  --bg: #f5f5f7;
+  --card: #ffffff;
+  --text: #1d1d1f;
+  --text-dim: #6e6e73;
+  --text-faint: #a1a1a6;
+  --accent: #0071e3;
+  --accent-hover: #0077ed;
+  --accent-soft: #e8f2fd;
+  --amber-soft: #fdf3e3;
+  --amber-text: #9a6a13;
+  --amber-icon: #f0c869;
+  --green: #34c759;
+  --line: #e5e5e7;
+  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter',
+    'Segoe UI', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---- Stepper (persistent, every screen) ---- */
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 34px;
+  padding: 6px;
+  background: var(--card);
+  border-radius: 100px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  flex-shrink: 0;
+}
+.step {
+  padding: 7px 18px;
+  border-radius: 100px;
+  font-size: 13px;
+  font-weight: 590;
+  color: var(--text-faint);
+}
+.step.current {
+  background: var(--accent);
+  color: white;
+}
+
+/* ---- Stage: centers whatever screen is active ---- */
+.stage {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+/* ---- Card ---- */
+.card {
+  width: 480px;
+  background: var(--card);
+  border-radius: 24px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.04);
+  padding: 40px 40px 32px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.disc-art {
+  width: 92px;
+  height: 92px;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #3a3a3c, #1d1d1f);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 22px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+.disc-art svg {
+  width: 40px;
+  height: 40px;
+}
+.disc-art.spinning svg {
+  animation: spin 2.4s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.movie-title {
+  font-size: 25px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+  margin-bottom: 6px;
+}
+.movie-meta {
+  font-size: 14px;
+  color: var(--text-dim);
+  margin-bottom: 28px;
+}
+
+/* ---- Options (toggle rows) ---- */
+.options {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 22px;
+}
+.option-row {
+  background: var(--card);
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+}
+.option-label {
+  font-size: 14.5px;
+  font-weight: 500;
+}
+.option-sub {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 1px;
+}
+
+.switch {
+  width: 42px;
+  height: 25px;
+  border-radius: 100px;
+  background: var(--line);
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+.switch.on {
+  background: var(--green);
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: left 0.15s ease;
+}
+.switch.on::after {
+  left: 19px;
+}
+
+.advanced-link {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 500;
+  margin-bottom: 24px;
+  cursor: pointer;
+  background: none;
+  border: none;
+  font-family: var(--sans);
+}
+
+/* ---- Primary button ---- */
+.btn-primary {
+  width: 100%;
+  background: var(--accent);
+  color: white;
+  border: none;
+  padding: 13px;
+  border-radius: 14px;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+.btn-primary:disabled {
+  background: var(--line);
+  color: var(--text-faint);
+  cursor: default;
+}
+
+/* ---- Inline banner (non-modal — the only way we surface status) ---- */
+.banner {
+  width: 480px;
+  margin-top: 16px;
+  border-radius: 16px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.banner.amber {
+  background: var(--amber-soft);
+}
+.banner-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--amber-icon);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+.banner-text {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--amber-text);
+}
+.banner-text b {
+  font-weight: 600;
+}
+.banner-btn {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--amber-text);
+  background: white;
+  padding: 6px 12px;
+  border-radius: 100px;
+  white-space: nowrap;
+  cursor: pointer;
+  border: none;
+  font-family: var(--sans);
+}
+
+/* ---- Empty / scanning states ---- */
+.state-note {
+  font-size: 14px;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+.state-sub {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  margin-top: 8px;
+}
+.link-btn {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--sans);
+  margin-top: 18px;
+}

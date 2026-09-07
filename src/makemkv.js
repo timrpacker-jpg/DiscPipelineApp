@@ -1,0 +1,358 @@
+// MakeMKV integration — the one place that knows how to find makemkvcon,
+// run it, and turn its robot-mode output into clean JavaScript objects.
+//
+// Both the command-line probe (src/makemkv-probe.js) and the Electron app
+// (src/main.js) use this module, so there's a single source of truth.
+//
+// Proven end-to-end against a real DVD (MakeMKV v1.18.4, 2026-09-07). A
+// sample of the raw output this parses lives at
+// fixtures/makemkv-info-dvd-sample.txt.
+
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// --- locating makemkvcon --------------------------------------------
+//
+// The user installs MakeMKV separately (its licence forbids bundling it),
+// so the app has to go find it. Order: an explicit override, then PATH,
+// then the standard per-OS install locations.
+
+const WINDOWS_CANDIDATES = [
+  'C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe',
+  'C:\\Program Files\\MakeMKV\\makemkvcon64.exe',
+  'C:\\Program Files (x86)\\MakeMKV\\makemkvcon.exe',
+  'C:\\Program Files\\MakeMKV\\makemkvcon.exe',
+];
+const MAC_CANDIDATES = [
+  '/Applications/MakeMKV.app/Contents/MacOS/makemkvcon',
+];
+const LINUX_CANDIDATES = [
+  '/usr/bin/makemkvcon',
+  '/usr/local/bin/makemkvcon',
+];
+
+/**
+ * Returns the path to a working makemkvcon, or null if none is found.
+ * `MAKEMKVCON_PATH` in the environment always wins if set.
+ */
+function findMakemkvcon() {
+  if (process.env.MAKEMKVCON_PATH && fs.existsSync(process.env.MAKEMKVCON_PATH)) {
+    return process.env.MAKEMKVCON_PATH;
+  }
+
+  const candidates =
+    process.platform === 'win32'
+      ? WINDOWS_CANDIDATES
+      : process.platform === 'darwin'
+        ? MAC_CANDIDATES
+        : LINUX_CANDIDATES;
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  // Last resort: hope it's on PATH. spawn() will surface ENOENT if not.
+  return null;
+}
+
+// --- robot-mode line parsing ---------------------------------------
+//
+// See the header comment in src/makemkv-probe.js for the record format.
+// The `code` numbers below were read off a real run, not guessed.
+
+const INFO = {
+  TYPE: 1, // "DVD disc"
+  NAME: 2, // volume label, e.g. "THE_SUPER_MARIO_GALAXY_MOVIE"
+  CHAPTER_COUNT: 8,
+  DURATION: 9, // "H:MM:SS"
+  SIZE_HUMAN: 10, // "4.7 GB"
+  SIZE_BYTES: 11, // "5151520768"
+  SOURCE_TITLE_ID: 24, // the disc's own title number
+  SEGMENT_COUNT: 25,
+  SEGMENT_MAP: 26, // "1-21,22"
+  OUTPUT_FILENAME: 27, // "B1_t00.mkv"
+  SOURCE_FILE_ID: 49, // "B1"
+};
+
+const STREAM = {
+  TYPE: 1, // "Video" | "Audio" | "Subtitles"
+  LAYOUT: 2, // "Stereo" | "Surround 5.1"
+  LANG_CODE: 3, // "eng"
+  LANG_NAME: 4, // "English"
+  CODEC_ID: 5, // "V_MPEG2" | "A_AC3" | "S_VOBSUB"
+  CODEC_SHORT: 6, // "DD"
+  CODEC_LONG: 7, // "Dolby Digital"
+  BITRATE: 13, // "384 Kb/s"
+  CHANNELS: 14, // "6"
+  RESOLUTION: 19, // "720x576"
+  ASPECT: 20, // "16:9"
+  FPS: 21, // "25"
+};
+
+// Splits a robot-mode line body into fields, respecting MakeMKV's quoting
+// (only trailing free-text fields are quoted; embedded quotes are \").
+function splitRobotFields(body) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (inQuotes) {
+      if (ch === '\\' && body[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+function parseRobotOutput(raw) {
+  const disc = { raw: {} };
+  const messages = [];
+  const drives = [];
+  const titlesById = new Map();
+  let titleCount = 0;
+
+  const titleFor = (id) => {
+    if (!titlesById.has(id)) {
+      titlesById.set(id, { id: Number(id), raw: {}, streamsById: new Map() });
+    }
+    return titlesById.get(id);
+  };
+  const streamFor = (title, sid) => {
+    if (!title.streamsById.has(sid)) {
+      title.streamsById.set(sid, { id: Number(sid), raw: {} });
+    }
+    return title.streamsById.get(sid);
+  };
+
+  for (const line of raw.split(/\r?\n/)) {
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const tag = line.slice(0, colon);
+    const fields = splitRobotFields(line.slice(colon + 1));
+
+    if (tag === 'TCOUNT') {
+      titleCount = Number(fields[0]) || 0;
+    } else if (tag === 'MSG') {
+      messages.push({ code: Number(fields[0]), text: fields[3] ?? '' });
+    } else if (tag === 'DRV') {
+      const [index, visible, , flags, driveName, discName, device] = fields;
+      if (device) {
+        drives.push({
+          index: Number(index),
+          visible: Number(visible),
+          flags: Number(flags),
+          driveName,
+          discName,
+          device,
+        });
+      }
+    } else if (tag === 'CINFO') {
+      const [code, , value] = fields;
+      disc.raw[code] = value;
+    } else if (tag === 'TINFO') {
+      const [id, code, , value] = fields;
+      titleFor(id).raw[code] = value;
+    } else if (tag === 'SINFO') {
+      const [id, sid, code, , value] = fields;
+      streamFor(titleFor(id), sid).raw[code] = value;
+    }
+  }
+
+  disc.type = disc.raw[INFO.TYPE] ?? null;
+  disc.volumeLabel = disc.raw[INFO.NAME] ?? null;
+  disc.name = disc.volumeLabel ? prettifyLabel(disc.volumeLabel) : null;
+
+  const titles = [...titlesById.values()]
+    .sort((a, b) => a.id - b.id)
+    .map((t) => {
+      const streams = [...t.streamsById.values()].sort((a, b) => a.id - b.id);
+      const pick = (type) =>
+        streams
+          .filter((s) => (s.raw[STREAM.TYPE] ?? '').toLowerCase() === type)
+          .map((s) => ({
+            langCode: s.raw[STREAM.LANG_CODE] ?? null,
+            langName: s.raw[STREAM.LANG_NAME] ?? null,
+            codec: s.raw[STREAM.CODEC_LONG] ?? s.raw[STREAM.CODEC_ID] ?? null,
+            channels: s.raw[STREAM.CHANNELS] ? Number(s.raw[STREAM.CHANNELS]) : null,
+            layout: s.raw[STREAM.LAYOUT] ?? null,
+            bitrate: s.raw[STREAM.BITRATE] ?? null,
+          }));
+
+      const video = streams.find(
+        (s) => (s.raw[STREAM.TYPE] ?? '').toLowerCase() === 'video',
+      );
+
+      return {
+        id: t.id,
+        sourceTitleId: t.raw[INFO.SOURCE_TITLE_ID]
+          ? Number(t.raw[INFO.SOURCE_TITLE_ID])
+          : null,
+        outputFileName: t.raw[INFO.OUTPUT_FILENAME] ?? null,
+        durationText: t.raw[INFO.DURATION] ?? null,
+        durationSeconds: hmsToSeconds(t.raw[INFO.DURATION]),
+        sizeText: t.raw[INFO.SIZE_HUMAN] ?? null,
+        sizeBytes: t.raw[INFO.SIZE_BYTES] ? Number(t.raw[INFO.SIZE_BYTES]) : null,
+        chapterCount: t.raw[INFO.CHAPTER_COUNT]
+          ? Number(t.raw[INFO.CHAPTER_COUNT])
+          : null,
+        video: video
+          ? {
+              codec:
+                video.raw[STREAM.CODEC_LONG] ?? video.raw[STREAM.CODEC_ID] ?? null,
+              resolution: video.raw[STREAM.RESOLUTION] ?? null,
+              aspect: video.raw[STREAM.ASPECT] ?? null,
+              fps: video.raw[STREAM.FPS] ? Number(video.raw[STREAM.FPS]) : null,
+              bitrate: video.raw[STREAM.BITRATE] ?? null,
+            }
+          : null,
+        audio: pick('audio'),
+        subtitles: pick('subtitles'),
+      };
+    });
+
+  let mainFeature = null;
+  for (const t of titles) {
+    if (
+      !mainFeature ||
+      (t.durationSeconds ?? 0) > (mainFeature.durationSeconds ?? 0)
+    ) {
+      mainFeature = t;
+    }
+  }
+  const extras = titles.filter((t) => t !== mainFeature);
+
+  return { disc, drives, messages, titleCount, titles, mainFeature, extras };
+}
+
+// "THE_SUPER_MARIO_GALAXY_MOVIE" -> "The Super Mario Galaxy Movie"
+function prettifyLabel(label) {
+  return label
+    .replace(/[._]+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+// "1:34:05" -> 5645
+function hmsToSeconds(hms) {
+  if (!hms) return null;
+  const parts = hms.split(':').map(Number);
+  if (parts.some(Number.isNaN)) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+// --- running makemkvcon -------------------------------------------
+
+/**
+ * Runs `makemkvcon -r info disc:<index>` and returns the raw stdout.
+ * Rejects with a tagged error if makemkvcon can't be found or run.
+ */
+function runInfo(discIndex, makemkvconPath) {
+  return new Promise((resolve, reject) => {
+    const exe = makemkvconPath || findMakemkvcon() || 'makemkvcon';
+    const child = spawn(exe, ['-r', '--cache=1', 'info', `disc:${discIndex}`]);
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => (stdout += c.toString()));
+    child.stderr.on('data', (c) => (stderr += c.toString()));
+
+    child.on('error', (err) => {
+      const tagged = new Error(
+        err.code === 'ENOENT'
+          ? 'makemkvcon not found — is MakeMKV installed?'
+          : `Could not run makemkvcon: ${err.message}`,
+      );
+      tagged.cause = err;
+      tagged.code = err.code === 'ENOENT' ? 'MAKEMKV_NOT_FOUND' : 'MAKEMKV_SPAWN_FAILED';
+      reject(tagged);
+    });
+
+    child.on('close', (code) => {
+      if (code !== 0 && stdout.length === 0) {
+        const err = new Error(`makemkvcon exited with code ${code}\n${stderr}`);
+        err.code = 'MAKEMKV_FAILED';
+        reject(err);
+      } else {
+        resolve(stdout);
+      }
+    });
+  });
+}
+
+/**
+ * Scan a disc and return parsed title data.
+ *
+ *   { available, disc, drives, titleCount, titles, mainFeature, extras, error? }
+ *
+ * `available` is false (with `error.code === 'MAKEMKV_NOT_FOUND'`) when
+ * MakeMKV isn't installed — that's the app's cue to show the amber
+ * "one-time setup needed" banner rather than treating it as a crash.
+ */
+async function scanDisc(discIndex = 0, opts = {}) {
+  const makemkvconPath = opts.makemkvconPath ?? findMakemkvcon();
+
+  if (!makemkvconPath && !opts.allowPathLookup) {
+    return {
+      available: false,
+      error: { code: 'MAKEMKV_NOT_FOUND', message: 'MakeMKV is not installed.' },
+    };
+  }
+
+  try {
+    const raw = await runInfo(discIndex, makemkvconPath);
+    const parsed = parseRobotOutput(raw);
+
+    const openFailed = parsed.messages.some((m) =>
+      /failed to open disc/i.test(m.text),
+    );
+    if (openFailed && parsed.titleCount === 0) {
+      return {
+        available: true,
+        makemkvconPath,
+        drives: parsed.drives,
+        error: {
+          code: 'NO_DISC',
+          message: 'No readable disc in the drive.',
+        },
+      };
+    }
+
+    return { available: true, makemkvconPath, ...parsed };
+  } catch (err) {
+    if (err.code === 'MAKEMKV_NOT_FOUND') {
+      return { available: false, error: { code: err.code, message: err.message } };
+    }
+    return {
+      available: true,
+      error: { code: err.code ?? 'MAKEMKV_FAILED', message: err.message },
+    };
+  }
+}
+
+module.exports = {
+  findMakemkvcon,
+  scanDisc,
+  runInfo,
+  parseRobotOutput,
+  splitRobotFields,
+  hmsToSeconds,
+  prettifyLabel,
+};

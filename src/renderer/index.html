@@ -1,25 +1,124 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Disc Pipeline App</title>
-    <style>
-      body {
-        margin: 0;
-        height: 100vh;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: #f5f5f7;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
-        color: #1d1d1f;
-      }
-    </style>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    />
+    <title>Disc Pipeline</title>
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <p>
-      Placeholder window. The real Rip / Trim / Export screens (see
-      /mockups) get wired in here next.
-    </p>
+    <div class="stepper">
+      <div class="step current">Rip</div>
+      <div class="step">Trim</div>
+      <div class="step">Export</div>
+    </div>
+
+    <div class="stage">
+      <!-- STATE: scanning the drive -->
+      <section id="state-scanning">
+        <div class="card">
+          <div class="disc-art spinning">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+          <div class="movie-title">Reading disc…</div>
+          <div class="state-note">This usually takes a minute or two.</div>
+        </div>
+      </section>
+
+      <!-- STATE: no disc in the drive -->
+      <section id="state-no-disc" hidden>
+        <div class="card">
+          <div class="disc-art">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+          <div class="movie-title">Insert a disc</div>
+          <div class="state-note">Put a DVD or Blu-ray in the drive to start.</div>
+          <button class="link-btn" id="btn-rescan">Check again</button>
+        </div>
+      </section>
+
+      <!-- STATE: disc found -->
+      <section id="state-disc" hidden>
+        <div class="card">
+          <div class="disc-art">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+
+          <div class="movie-title" id="disc-title">—</div>
+          <div class="movie-meta" id="disc-meta">—</div>
+
+          <div class="options">
+            <div class="option-row">
+              <div>
+                <div class="option-label">Include extras</div>
+                <div class="option-sub">Deleted scenes, bonus features</div>
+              </div>
+              <button
+                class="switch"
+                id="toggle-extras"
+                role="switch"
+                aria-checked="false"
+                aria-label="Include extras"
+              ></button>
+            </div>
+            <div class="option-row">
+              <div>
+                <div class="option-label">Include subtitles</div>
+              </div>
+              <button
+                class="switch on"
+                id="toggle-subs"
+                role="switch"
+                aria-checked="true"
+                aria-label="Include subtitles"
+              ></button>
+            </div>
+          </div>
+
+          <button class="advanced-link" id="btn-advanced">Advanced options</button>
+
+          <button class="btn-primary" id="btn-rip">Rip This Disc</button>
+        </div>
+
+        <!-- amber setup banner — shown only if MakeMKV is missing -->
+        <div class="banner amber" id="banner-setup" hidden>
+          <div class="banner-icon">🔧</div>
+          <div class="banner-text">
+            <b>One-time setup needed.</b> Ripping needs a small free helper tool
+            installed first.
+          </div>
+          <button class="banner-btn" id="btn-install-helper">Install</button>
+        </div>
+      </section>
+
+      <!-- STATE: something went wrong talking to MakeMKV -->
+      <section id="state-error" hidden>
+        <div class="card">
+          <div class="disc-art">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+          <div class="movie-title">Couldn't read the disc</div>
+          <div class="state-note" id="error-detail">—</div>
+          <button class="link-btn" id="btn-retry">Try again</button>
+        </div>
+      </section>
+    </div>
+
+    <script src="rip.js"></script>
   </body>
 </html>
