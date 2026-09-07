@@ -87,7 +87,20 @@
             </div>
           </div>
 
-          <button class="advanced-link" id="btn-advanced">Advanced options</button>
+          <button class="advanced-link" id="btn-advanced" aria-expanded="false">
+            Advanced options
+          </button>
+
+          <!-- Escape hatch: collapsed by default, inline (never a popup) -->
+          <div class="advanced-panel" id="advanced-panel" hidden>
+            <div class="adv-label">Storage folder</div>
+            <div class="adv-path" id="adv-path">—</div>
+            <div class="adv-note" id="adv-free">—</div>
+            <div class="adv-actions">
+              <button class="adv-btn" id="btn-adv-change">Change…</button>
+              <button class="adv-btn ghost" id="btn-adv-reveal">Open folder</button>
+            </div>
+          </div>
 
           <button class="btn-primary" id="btn-rip">Rip This Disc</button>
         </div>
@@ -100,6 +113,50 @@
             installed first.
           </div>
           <button class="banner-btn" id="btn-install-helper">Install</button>
+        </div>
+
+        <!-- space warning — shown when the rip won't fit -->
+        <div class="banner amber" id="banner-space" hidden>
+          <div class="banner-icon">💾</div>
+          <div class="banner-text" id="banner-space-text">—</div>
+          <button class="banner-btn" id="btn-change-folder">Change folder</button>
+        </div>
+      </section>
+
+      <!-- STATE: ripping in progress -->
+      <section id="state-ripping" hidden>
+        <div class="card">
+          <div class="disc-art spinning">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+          <div class="movie-title" id="rip-title">Ripping…</div>
+          <div class="movie-meta" id="rip-task">Starting up</div>
+
+          <div class="progress">
+            <div class="progress-fill" id="rip-bar" style="width: 0%"></div>
+          </div>
+          <div class="state-sub" id="rip-percent">0%</div>
+
+          <button class="link-btn" id="btn-cancel-rip">Cancel</button>
+        </div>
+      </section>
+
+      <!-- STATE: rip finished -->
+      <section id="state-ripped" hidden>
+        <div class="card">
+          <div class="disc-art">
+            <svg viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+            </svg>
+          </div>
+          <div class="movie-title" id="ripped-title">Done</div>
+          <div class="movie-meta" id="ripped-meta">—</div>
+          <button class="btn-primary" id="btn-continue-trim">Continue to Trim</button>
+          <button class="link-btn" id="btn-rip-another">Rip another disc</button>
         </div>
       </section>
 

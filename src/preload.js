@@ -2,17 +2,37 @@
 // page. This runs with Node access, but the page does not; the page only
 // sees exactly what `contextBridge.exposeInMainWorld` hands it below.
 //
-// After this runs, renderer code can call:
-//
-//   window.discPipeline.scanDisc()        -> Promise<result object>
-//   window.discPipeline.locateMakemkv()   -> Promise<{ path: string|null }>
-//
-// and nothing else. No fs, no child_process, no ipcRenderer surface beyond
-// these two calls.
+// No fs, no child_process, no general ipcRenderer surface — just these
+// named calls, each backed by an ipcMain.handle in src/main.js.
 
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('discPipeline', {
+  // disc
   scanDisc: (discIndex = 0) => ipcRenderer.invoke('disc:scan', discIndex),
   locateMakemkv: () => ipcRenderer.invoke('makemkv:locate'),
+  openMakemkvDownloadPage: () => ipcRenderer.invoke('makemkv:openDownloadPage'),
+
+  // settings + disk space
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  getWorkingDirStatus: () => ipcRenderer.invoke('settings:workingDirStatus'),
+  checkSpace: (neededBytes) => ipcRenderer.invoke('settings:checkSpace', neededBytes),
+  chooseWorkingDir: () => ipcRenderer.invoke('settings:chooseWorkingDir'),
+  revealWorkingDir: () => ipcRenderer.invoke('settings:revealWorkingDir'),
+
+  // ripping
+  startRip: (opts) => ipcRenderer.invoke('rip:start', opts),
+  cancelRip: () => ipcRenderer.invoke('rip:cancel'),
+
+  // Progress events. Each returns an unsubscribe function so the renderer
+  // can't accumulate duplicate listeners.
+  onRipProgress: (cb) => subscribe('rip:progress', cb),
+  onRipDone: (cb) => subscribe('rip:done', cb),
+  onRipError: (cb) => subscribe('rip:error', cb),
 });
+
+function subscribe(channel, cb) {
+  const listener = (_event, payload) => cb(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}

@@ -347,10 +347,154 @@ async function scanDisc(discIndex = 0, opts = {}) {
   }
 }
 
+// --- ripping ------------------------------------------------------
+//
+// `makemkvcon mkv disc:N <title> <destDir>` writes one .mkv per title.
+// In robot mode it reports progress as it goes:
+//
+//   PRGC:code,id,"name"     what it's doing right now
+//   PRGT:code,id,"name"     the overall operation
+//   PRGV:current,total,max  progress values, scaled to `max` (65536)
+//
+// We surface `total/max` as the headline percentage, and the PRGC name as
+// the human-readable "what's happening" line.
+
+// Windows forbids \ / : * ? " < > | in filenames; also trim trailing dots.
+function sanitizeFolderName(name) {
+  return (
+    (name || 'Disc')
+      .replace(/[\\/:*?"<>|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\.+$/, '')
+      .slice(0, 80) || 'Disc'
+  );
+}
+
+/**
+ * Rip titles from a disc.
+ *
+ *   titleSpec  'all', or a MakeMKV title index as a number/string
+ *   destDir    folder to write .mkv files into (created if missing)
+ *   onProgress ({ percent, currentPercent, task, message }) => void
+ *
+ * Resolves { files: [absolute paths], destDir }. The returned promise has
+ * a `.cancel()` you can call to stop the rip.
+ */
+function ripTitles({
+  discIndex = 0,
+  titleSpec = 'all',
+  destDir,
+  makemkvconPath,
+  onProgress,
+}) {
+  let child = null;
+  let cancelled = false;
+
+  const promise = new Promise((resolve, reject) => {
+    fs.mkdirSync(destDir, { recursive: true });
+
+    const before = new Set(
+      fs.readdirSync(destDir).filter((f) => f.toLowerCase().endsWith('.mkv')),
+    );
+
+    const exe = makemkvconPath || findMakemkvcon() || 'makemkvcon';
+    child = spawn(exe, [
+      '-r',
+      '--progress=-same', // send progress to stdout with the messages
+      'mkv',
+      `disc:${discIndex}`,
+      String(titleSpec),
+      destDir,
+    ]);
+
+    let stderr = '';
+    let buffer = '';
+    let task = '';
+    let lastMessage = '';
+
+    const handleLine = (line) => {
+      const colon = line.indexOf(':');
+      if (colon === -1) return;
+      const tag = line.slice(0, colon);
+      const f = splitRobotFields(line.slice(colon + 1));
+
+      if (tag === 'PRGC') {
+        task = f[2] ?? '';
+      } else if (tag === 'PRGV') {
+        const current = Number(f[0]) || 0;
+        const total = Number(f[1]) || 0;
+        const max = Number(f[2]) || 65536;
+        onProgress?.({
+          percent: Math.min(100, Math.round((total / max) * 100)),
+          currentPercent: Math.min(100, Math.round((current / max) * 100)),
+          task,
+          message: lastMessage,
+        });
+      } else if (tag === 'MSG') {
+        lastMessage = f[3] ?? '';
+        onProgress?.({ task, message: lastMessage });
+      }
+    };
+
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk.toString();
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) handleLine(line);
+    });
+    child.stderr.on('data', (c) => (stderr += c.toString()));
+
+    child.on('error', (err) => {
+      const tagged = new Error(
+        err.code === 'ENOENT'
+          ? 'makemkvcon not found — is MakeMKV installed?'
+          : `Could not run makemkvcon: ${err.message}`,
+      );
+      tagged.code = err.code === 'ENOENT' ? 'MAKEMKV_NOT_FOUND' : 'MAKEMKV_SPAWN_FAILED';
+      reject(tagged);
+    });
+
+    child.on('close', (code) => {
+      if (cancelled) {
+        const err = new Error('Rip cancelled.');
+        err.code = 'CANCELLED';
+        reject(err);
+        return;
+      }
+
+      // Whatever .mkv files appeared while we were running are ours.
+      const files = fs
+        .readdirSync(destDir)
+        .filter((f) => f.toLowerCase().endsWith('.mkv') && !before.has(f))
+        .map((f) => path.join(destDir, f));
+
+      if (code !== 0 && files.length === 0) {
+        const err = new Error(
+          `Ripping failed (makemkvcon exit ${code}).${stderr ? `\n${stderr}` : ''}`,
+        );
+        err.code = 'RIP_FAILED';
+        reject(err);
+        return;
+      }
+
+      resolve({ files, destDir });
+    });
+  });
+
+  promise.cancel = () => {
+    cancelled = true;
+    child?.kill();
+  };
+  return promise;
+}
+
 module.exports = {
   findMakemkvcon,
   scanDisc,
   runInfo,
+  ripTitles,
+  sanitizeFolderName,
   parseRobotOutput,
   splitRobotFields,
   hmsToSeconds,
