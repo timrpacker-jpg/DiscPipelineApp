@@ -60,10 +60,31 @@ body {
   font-size: 13px;
   font-weight: 590;
   color: var(--text-faint);
+  background: none;
+  border: none;
+  font-family: var(--sans);
+  cursor: default;
 }
 .step.current {
   background: var(--accent);
   color: white;
+}
+.step.reachable {
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.step.reachable:hover {
+  color: var(--text);
+}
+
+/* ---- Screens ---- */
+.screen {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
 }
 
 /* ---- Stage: centers whatever screen is active ---- */
@@ -366,4 +387,274 @@ body {
   cursor: pointer;
   font-family: var(--sans);
   margin-top: 18px;
+}
+
+/* ============ TRIM SCREEN ============ */
+
+.workspace {
+  flex: 1;
+  width: 100%;
+  max-width: 1180px;
+  display: flex;
+  gap: 18px;
+  padding: 18px 24px;
+  min-height: 0;
+}
+
+/* ---- Sources sidebar ---- */
+.sources {
+  width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.sources-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-faint);
+  padding: 0 4px;
+  letter-spacing: 0.3px;
+}
+.source-card {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  cursor: pointer;
+  border: 2px solid transparent;
+  font-family: var(--sans);
+  text-align: left;
+  width: 100%;
+}
+.source-card.active {
+  border-color: var(--accent);
+}
+.source-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #3a3a3c, #1d1d1f);
+  flex-shrink: 0;
+}
+.source-info {
+  flex: 1;
+  min-width: 0;
+}
+.source-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-meta {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+.add-source-btn {
+  background: transparent;
+  border: 1.5px dashed var(--text-faint);
+  border-radius: 16px;
+  padding: 12px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.add-source-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---- Editor (preview + scrubber) ---- */
+.editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.preview {
+  flex: 1;
+  background: #0d0d0e;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 260px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0d0d0e;
+}
+.preview-caption {
+  position: absolute;
+  bottom: 14px;
+  left: 18px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 12px;
+  font-family: 'SF Mono', 'Consolas', monospace;
+  pointer-events: none;
+}
+.preview-prep {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.9);
+  padding: 24px;
+}
+.prep-text {
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 16px;
+}
+.prep-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 6px;
+  max-width: 320px;
+}
+.progress.narrow {
+  width: 240px;
+  margin-top: 16px;
+  background: rgba(255, 255, 255, 0.15);
+}
+.spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.85);
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---- Scrub card ---- */
+.scrub-card {
+  background: var(--card);
+  border-radius: 18px;
+  padding: 14px 18px 16px 18px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  flex-shrink: 0;
+}
+.scrub-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.scrub-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.scrub-time {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-family: 'SF Mono', 'Consolas', monospace;
+  margin-top: 2px;
+}
+.btn-secondary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--bg);
+  border: none;
+  padding: 8px 18px;
+  border-radius: 100px;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.btn-secondary:hover {
+  background: var(--accent-soft);
+}
+.seek {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---- Trim footer ---- */
+.trim-footer {
+  width: 100%;
+  max-width: 1180px;
+  padding: 0 24px 20px 24px;
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.trim-footer .btn-primary {
+  width: auto;
+  padding: 12px 28px;
+}
+
+/* ---- "or work with existing files" divider on the no-disc card ---- */
+.card-divider {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 22px 0 18px 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.card-divider::before,
+.card-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.alt-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.alt-entry-text {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* ---- subtle secondary link (eject, etc.) ---- */
+.link-btn.subtle {
+  color: var(--text-faint);
+  font-weight: 500;
+  margin-top: 10px;
+}
+.link-btn.subtle:hover {
+  color: var(--text-dim);
+}
+.link-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin-top: 14px;
+}
+.link-row .link-btn {
+  margin-top: 0;
+}
+
+/* ---- Trim: full-height populated layout ---- */
+.trim-populated {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.trim-populated .workspace {
+  flex: 1;
 }

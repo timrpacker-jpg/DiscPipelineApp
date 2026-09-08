@@ -2,23 +2,76 @@
 //
 // Responsibilities:
 //   - create the app window and load the renderer (the visible UI)
+//   - serve preview proxies to the page over a locked-down media:// scheme
 //   - handle requests the UI sends across the preload bridge:
-//       reading settings, checking disk space, scanning a disc, ripping it
+//       settings, disk space, scanning a disc, ripping it, probing a file,
+//       building the preview proxy
 //
-// The renderer is sandboxed and can't run makemkvcon or touch the
+// The renderer is sandboxed and can't run subprocesses or touch the
 // filesystem directly — it has to ask us, here, via ipcMain handlers.
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } =
+  require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 
 const makemkv = require('./makemkv');
+const ffmpeg = require('./ffmpeg');
 const settings = require('./settings');
 
 const MAKEMKV_DOWNLOAD_URL = 'https://www.makemkv.com/download/';
 
 let mainWindow = null;
-let activeRip = null; // the in-flight ripTitles() promise, if any
+let activeRip = null; // in-flight ripTitles() promise
+const activeProxies = new Map(); // sourceId -> in-flight makeProxy() promise
+
+// Original files the renderer is allowed to stream directly (already in a
+// Chromium-playable format, so no proxy needed). id -> absolute path.
+// Nothing is streamable unless it was explicitly registered here.
+const mediaFiles = new Map();
+
+const proxyDir = () => path.join(app.getPath('userData'), 'proxies');
+
+// The renderer plays video via:
+//   media://proxy/<file>   a generated preview proxy (proxyDir only)
+//   media://file/<id>      an original file previously registered as safe
+// Both are locked down: proxy names can't contain path separators, and
+// file ids must be in the mediaFiles allowlist.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'media',
+    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
+  },
+]);
+
+function registerMediaProtocol() {
+  protocol.handle('media', async (request) => {
+    const url = new URL(request.url);
+    let filePath = null;
+
+    if (url.hostname === 'proxy') {
+      const name = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      if (name && !/[\\/]|\.\./.test(name)) {
+        filePath = path.join(proxyDir(), name);
+      }
+    } else if (url.hostname === 'file') {
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      filePath = mediaFiles.get(id) ?? null;
+    }
+
+    if (!filePath || !fs.existsSync(filePath)) {
+      return new Response('not found', { status: 404 });
+    }
+    // net.fetch of a file: URL gives us range-request support for seeking.
+    return net.fetch(pathToFileURL(filePath).toString(), {
+      headers: request.headers,
+    });
+  });
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -26,12 +79,10 @@ function createWindow() {
     height: 820,
     minWidth: 940,
     minHeight: 640,
-    backgroundColor: '#f5f5f7', // matches the Apple-style design language
-    show: false, // avoid a white flash — show once the page is painted
+    backgroundColor: '#f5f5f7',
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      // Security defaults. The renderer gets no direct Node access; it can
-      // only call the specific functions preload.js chooses to expose.
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -44,42 +95,55 @@ function createWindow() {
   });
 }
 
-// --- requests from the renderer, over the preload bridge -----------
+// --- disc ---------------------------------------------------------
 
-// "Scan the disc in drive <index>."
 ipcMain.handle('disc:scan', async (_event, discIndex = 0) =>
   makemkv.scanDisc(discIndex),
 );
-
-// "Is MakeMKV installed?" — fast, no disc access.
 ipcMain.handle('makemkv:locate', async () => ({ path: makemkv.findMakemkvcon() }));
 
-// "Open the MakeMKV download page" — the Install button on the setup banner.
+// Eject the optical drive. `device` is the OS device path from a scan
+// ("F:" on Windows). Harmless and instant, so no confirmation.
+ipcMain.handle('disc:eject', async (_event, device) => {
+  const run = (cmd, args) =>
+    new Promise((resolve) => {
+      execFile(cmd, args, { timeout: 15000 }, (err) =>
+        resolve({ ok: !err, error: err?.message ?? null }),
+      );
+    });
+
+  if (process.platform === 'win32') {
+    const drive = String(device || '').replace(/[^A-Za-z]/g, '');
+    if (!drive) return { ok: false, error: 'No drive to eject.' };
+    return run('powershell', [
+      '-NoProfile',
+      '-Command',
+      `(New-Object -comObject Shell.Application).Namespace(17).ParseName('${drive}:').InvokeVerb('Eject')`,
+    ]);
+  }
+  if (process.platform === 'darwin') {
+    return run('drutil', ['tray', 'eject']);
+  }
+  return run('eject', device ? [device] : []);
+});
 ipcMain.handle('makemkv:openDownloadPage', async () => {
   await shell.openExternal(MAKEMKV_DOWNLOAD_URL);
 });
 
-// --- settings + disk space ----------------------------------------
+// --- settings + disk space --------------------------------------
 
 ipcMain.handle('settings:get', async () => settings.load());
 
-// Returns { workingDir, freeBytes } so the UI can show the current folder.
 ipcMain.handle('settings:workingDirStatus', async () => {
   const { workingDir } = settings.load();
   return { workingDir, freeBytes: await settings.freeSpaceFor(workingDir) };
 });
 
-// "Would a rip of <bytes> be safe in the current working folder?"
-// See src/settings.js — this enforces a floor of free space REMAINING
-// after the rip, not merely that the rip fits.
 ipcMain.handle('settings:checkSpace', async (_event, neededBytes) => {
   const { workingDir } = settings.load();
   return { workingDir, ...(await settings.checkSpace(workingDir, neededBytes)) };
 });
 
-// A native folder picker. This is an OS affordance, not an in-app modal —
-// the no-popups rule in the brief is about status and errors, which we
-// still surface as inline banners.
 ipcMain.handle('settings:chooseWorkingDir', async () => {
   const current = settings.load().workingDir;
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -98,25 +162,21 @@ ipcMain.handle('settings:chooseWorkingDir', async () => {
   };
 });
 
-// Reveal the working folder in Explorer/Finder — the one place the user
-// legitimately needs to get at the files themselves. Created on demand so
-// "Open folder" works even before the first rip has written anything.
 ipcMain.handle('settings:revealWorkingDir', async () => {
   const { workingDir } = settings.load();
   await fsp.mkdir(workingDir, { recursive: true });
   await shell.openPath(workingDir);
 });
 
-// --- ripping ------------------------------------------------------
+// --- ripping ---------------------------------------------------
 
-// Start a rip. Progress is pushed back to the window as 'rip:progress'
-// events rather than returned, since it streams for many minutes.
 ipcMain.handle('rip:start', async (event, { discIndex = 0, discName, titleSpec }) => {
-  if (activeRip) return { ok: false, error: { code: 'BUSY', message: 'Already ripping.' } };
+  if (activeRip) {
+    return { ok: false, error: { code: 'BUSY', message: 'Already ripping.' } };
+  }
 
   const { workingDir } = settings.load();
   const destDir = path.join(workingDir, makemkv.sanitizeFolderName(discName));
-
   const send = (channel, payload) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
   };
@@ -128,7 +188,6 @@ ipcMain.handle('rip:start', async (event, { discIndex = 0, discName, titleSpec }
       destDir,
       onProgress: (p) => send('rip:progress', p),
     });
-
     const { files } = await activeRip;
     send('rip:done', { files, destDir });
     return { ok: true, files, destDir };
@@ -146,9 +205,106 @@ ipcMain.handle('rip:cancel', async () => {
   return { ok: true };
 });
 
-// --- app lifecycle ------------------------------------------------
+// --- probing + preview proxy --------------------------------
+
+ipcMain.handle('probe:file', async (_event, filePath) => {
+  try {
+    return { ok: true, ...(await ffmpeg.probeFile(filePath)) };
+  } catch (err) {
+    return { ok: false, error: { code: err.code ?? 'PROBE_FAILED', message: err.message } };
+  }
+});
+
+// A native multi-select picker for existing video files (Rip screen's
+// "Add Video Files" and the Trim sidebar both use this). An OS affordance,
+// not an in-app modal.
+const VIDEO_EXTENSIONS = ['mkv', 'mp4', 'mov', 'm4v', 'avi', 'wmv', 'ts', 'm2ts', 'webm', 'mpg', 'mpeg'];
+ipcMain.handle('files:pickVideos', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose video files',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: 'Video files', extensions: VIDEO_EXTENSIONS },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled) return { canceled: true };
+  return { canceled: false, filePaths: result.filePaths };
+});
+
+// Mark an original file as safe for the renderer to stream directly.
+// Returns the id to use in media://file/<id>.
+ipcMain.handle('media:registerFile', async (_event, filePath) => {
+  const id = crypto.createHash('sha1').update(filePath).digest('hex').slice(0, 16);
+  mediaFiles.set(id, filePath);
+  return { id };
+});
+
+// Build (or reuse) the preview proxy for a source. Progress streams as
+// 'proxy:progress' { sourceId, percent }.
+ipcMain.handle('proxy:generate', async (event, { sourceId, srcPath, durationSeconds }) => {
+  const send = (payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('proxy:progress', payload);
+  };
+
+  try {
+    await fsp.mkdir(proxyDir(), { recursive: true });
+
+    // Deterministic name keyed by the source path + size, so a re-entry
+    // to Trim reuses the proxy instead of rebuilding it.
+    const stat = await fsp.stat(srcPath);
+    const key = crypto
+      .createHash('sha1')
+      .update(`${srcPath}:${stat.size}`)
+      .digest('hex')
+      .slice(0, 16);
+    const destPath = path.join(proxyDir(), `${key}.mp4`);
+
+    if (fs.existsSync(destPath)) {
+      send({ sourceId, percent: 100 });
+      return { ok: true, proxyPath: destPath, reused: true };
+    }
+
+    // Fill in duration from a probe if the caller didn't have it.
+    let dur = durationSeconds;
+    if (!dur) {
+      try {
+        dur = (await ffmpeg.probeFile(srcPath)).durationSeconds;
+      } catch {
+        /* progress just won't have a percentage */
+      }
+    }
+
+    const job = ffmpeg.makeProxy({
+      srcPath,
+      destPath,
+      height: 360,
+      durationSeconds: dur,
+      onProgress: ({ percent }) => send({ sourceId, percent }),
+    });
+    activeProxies.set(sourceId, job);
+
+    const { path: proxyPath } = await job;
+    return { ok: true, proxyPath, durationSeconds: dur ?? null };
+  } catch (err) {
+    return {
+      ok: false,
+      error: { code: err.code ?? 'PROXY_FAILED', message: err.message },
+    };
+  } finally {
+    activeProxies.delete(sourceId);
+  }
+});
+
+ipcMain.handle('proxy:cancel', async (_event, sourceId) => {
+  activeProxies.get(sourceId)?.cancel?.();
+  return { ok: true };
+});
+
+// --- app lifecycle -------------------------------------------
 
 app.whenReady().then(() => {
+  registerMediaProtocol();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -159,4 +315,7 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => activeRip?.cancel?.());
+app.on('before-quit', () => {
+  activeRip?.cancel?.();
+  for (const job of activeProxies.values()) job.cancel?.();
+});

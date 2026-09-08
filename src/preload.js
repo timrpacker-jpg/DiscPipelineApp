@@ -10,6 +10,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('discPipeline', {
   // disc
   scanDisc: (discIndex = 0) => ipcRenderer.invoke('disc:scan', discIndex),
+  ejectDisc: (device) => ipcRenderer.invoke('disc:eject', device),
   locateMakemkv: () => ipcRenderer.invoke('makemkv:locate'),
   openMakemkvDownloadPage: () => ipcRenderer.invoke('makemkv:openDownloadPage'),
 
@@ -24,11 +25,21 @@ contextBridge.exposeInMainWorld('discPipeline', {
   startRip: (opts) => ipcRenderer.invoke('rip:start', opts),
   cancelRip: () => ipcRenderer.invoke('rip:cancel'),
 
+  // adding existing files
+  pickVideoFiles: () => ipcRenderer.invoke('files:pickVideos'),
+  registerMediaFile: (filePath) => ipcRenderer.invoke('media:registerFile', filePath),
+
+  // probing + preview proxy
+  probeFile: (filePath) => ipcRenderer.invoke('probe:file', filePath),
+  generateProxy: (opts) => ipcRenderer.invoke('proxy:generate', opts),
+  cancelProxy: (sourceId) => ipcRenderer.invoke('proxy:cancel', sourceId),
+
   // Progress events. Each returns an unsubscribe function so the renderer
   // can't accumulate duplicate listeners.
   onRipProgress: (cb) => subscribe('rip:progress', cb),
   onRipDone: (cb) => subscribe('rip:done', cb),
   onRipError: (cb) => subscribe('rip:error', cb),
+  onProxyProgress: (cb) => subscribe('proxy:progress', cb),
 });
 
 function subscribe(channel, cb) {

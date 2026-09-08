@@ -4,178 +4,289 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' media:;"
     />
     <title>Disc Pipeline</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="stepper">
-      <div class="step current">Rip</div>
-      <div class="step">Trim</div>
-      <div class="step">Export</div>
-    </div>
+    <!-- Persistent stepper — app.js fills in the buttons -->
+    <div class="stepper"></div>
 
-    <div class="stage">
-      <!-- STATE: scanning the drive -->
-      <section id="state-scanning">
-        <div class="card">
-          <div class="disc-art spinning">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
+    <!-- =================== RIP =================== -->
+    <section class="screen" data-screen="rip">
+      <div class="stage">
+        <!-- STATE: scanning the drive -->
+        <div class="substate" data-substate="scanning">
+          <div class="card">
+            <div class="disc-art spinning">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Reading disc…</div>
+            <div class="state-note">This usually takes a minute or two.</div>
           </div>
-          <div class="movie-title">Reading disc…</div>
-          <div class="state-note">This usually takes a minute or two.</div>
         </div>
-      </section>
 
-      <!-- STATE: no disc in the drive -->
-      <section id="state-no-disc" hidden>
-        <div class="card">
-          <div class="disc-art">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
+        <!-- STATE: no disc in the drive -->
+        <div class="substate" data-substate="no-disc" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Insert a disc</div>
+            <div class="state-note">
+              Put a DVD or Blu-ray in the drive — it'll be detected
+              automatically.
+            </div>
+            <button class="link-btn" id="btn-rescan">Check again</button>
+
+            <div class="card-divider"><span>or</span></div>
+
+            <div class="alt-entry">
+              <div class="alt-entry-text">Already have video files?</div>
+              <button class="btn-secondary" id="btn-use-files">
+                Add Video Files
+              </button>
+            </div>
           </div>
-          <div class="movie-title">Insert a disc</div>
-          <div class="state-note">Put a DVD or Blu-ray in the drive to start.</div>
-          <button class="link-btn" id="btn-rescan">Check again</button>
         </div>
-      </section>
 
-      <!-- STATE: disc found -->
-      <section id="state-disc" hidden>
-        <div class="card">
-          <div class="disc-art">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
-          </div>
+        <!-- STATE: disc found -->
+        <div class="substate" data-substate="disc" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
 
-          <div class="movie-title" id="disc-title">—</div>
-          <div class="movie-meta" id="disc-meta">—</div>
+            <div class="movie-title" id="disc-title">—</div>
+            <div class="movie-meta" id="disc-meta">—</div>
 
-          <div class="options">
-            <div class="option-row">
-              <div>
-                <div class="option-label">Include extras</div>
-                <div class="option-sub">Deleted scenes, bonus features</div>
+            <div class="options">
+              <div class="option-row">
+                <div>
+                  <div class="option-label">Include extras</div>
+                  <div class="option-sub">Deleted scenes, bonus features</div>
+                </div>
+                <button
+                  class="switch"
+                  id="toggle-extras"
+                  role="switch"
+                  aria-checked="false"
+                  aria-label="Include extras"
+                ></button>
               </div>
-              <button
-                class="switch"
-                id="toggle-extras"
-                role="switch"
-                aria-checked="false"
-                aria-label="Include extras"
-              ></button>
-            </div>
-            <div class="option-row">
-              <div>
-                <div class="option-label">Include subtitles</div>
+              <div class="option-row">
+                <div>
+                  <div class="option-label">Include subtitles</div>
+                </div>
+                <button
+                  class="switch on"
+                  id="toggle-subs"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Include subtitles"
+                ></button>
               </div>
-              <button
-                class="switch on"
-                id="toggle-subs"
-                role="switch"
-                aria-checked="true"
-                aria-label="Include subtitles"
-              ></button>
+            </div>
+
+            <button class="advanced-link" id="btn-advanced" aria-expanded="false">
+              Advanced options
+            </button>
+
+            <!-- Escape hatch: collapsed by default, inline (never a popup) -->
+            <div class="advanced-panel" id="advanced-panel" hidden>
+              <div class="adv-label">Storage folder</div>
+              <div class="adv-path" id="adv-path">—</div>
+              <div class="adv-note" id="adv-free">—</div>
+              <div class="adv-actions">
+                <button class="adv-btn" id="btn-adv-change">Change…</button>
+                <button class="adv-btn ghost" id="btn-adv-reveal">Open folder</button>
+              </div>
+            </div>
+
+            <button class="btn-primary" id="btn-rip">Rip This Disc</button>
+            <button class="link-btn subtle" id="btn-eject">⏏ Eject disc</button>
+          </div>
+
+          <!-- amber setup banner — shown only if MakeMKV is missing -->
+          <div class="banner amber" id="banner-setup" hidden>
+            <div class="banner-icon">🔧</div>
+            <div class="banner-text">
+              <b>One-time setup needed.</b> Ripping needs a small free helper
+              tool installed first.
+            </div>
+            <button class="banner-btn" id="btn-install-helper">Install</button>
+          </div>
+
+          <!-- space warning — shown when the rip won't fit -->
+          <div class="banner amber" id="banner-space" hidden>
+            <div class="banner-icon">💾</div>
+            <div class="banner-text" id="banner-space-text">—</div>
+            <button class="banner-btn" id="btn-change-folder">Change folder</button>
+          </div>
+        </div>
+
+        <!-- STATE: ripping in progress -->
+        <div class="substate" data-substate="ripping" hidden>
+          <div class="card">
+            <div class="disc-art spinning">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title" id="rip-title">Ripping…</div>
+            <div class="movie-meta" id="rip-task">Starting up</div>
+
+            <div class="progress">
+              <div class="progress-fill" id="rip-bar" style="width: 0%"></div>
+            </div>
+            <div class="state-sub" id="rip-percent">0%</div>
+
+            <button class="link-btn" id="btn-cancel-rip">Cancel</button>
+          </div>
+        </div>
+
+        <!-- STATE: rip finished -->
+        <div class="substate" data-substate="ripped" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title" id="ripped-title">Done</div>
+            <div class="movie-meta" id="ripped-meta">—</div>
+            <button class="btn-primary" id="btn-continue-trim">Continue to Trim</button>
+            <div class="link-row">
+              <button class="link-btn" id="btn-rip-another">Rip another disc</button>
+              <button class="link-btn subtle" id="btn-eject-2">⏏ Eject disc</button>
             </div>
           </div>
+        </div>
 
-          <button class="advanced-link" id="btn-advanced" aria-expanded="false">
-            Advanced options
-          </button>
-
-          <!-- Escape hatch: collapsed by default, inline (never a popup) -->
-          <div class="advanced-panel" id="advanced-panel" hidden>
-            <div class="adv-label">Storage folder</div>
-            <div class="adv-path" id="adv-path">—</div>
-            <div class="adv-note" id="adv-free">—</div>
-            <div class="adv-actions">
-              <button class="adv-btn" id="btn-adv-change">Change…</button>
-              <button class="adv-btn ghost" id="btn-adv-reveal">Open folder</button>
+        <!-- STATE: something went wrong talking to MakeMKV -->
+        <div class="substate" data-substate="error" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
             </div>
+            <div class="movie-title">Couldn't read the disc</div>
+            <div class="state-note" id="error-detail">—</div>
+            <button class="link-btn" id="btn-retry">Try again</button>
           </div>
-
-          <button class="btn-primary" id="btn-rip">Rip This Disc</button>
         </div>
+      </div>
+    </section>
 
-        <!-- amber setup banner — shown only if MakeMKV is missing -->
-        <div class="banner amber" id="banner-setup" hidden>
-          <div class="banner-icon">🔧</div>
-          <div class="banner-text">
-            <b>One-time setup needed.</b> Ripping needs a small free helper tool
-            installed first.
-          </div>
-          <button class="banner-btn" id="btn-install-helper">Install</button>
-        </div>
-
-        <!-- space warning — shown when the rip won't fit -->
-        <div class="banner amber" id="banner-space" hidden>
-          <div class="banner-icon">💾</div>
-          <div class="banner-text" id="banner-space-text">—</div>
-          <button class="banner-btn" id="btn-change-folder">Change folder</button>
-        </div>
-      </section>
-
-      <!-- STATE: ripping in progress -->
-      <section id="state-ripping" hidden>
+    <!-- =================== TRIM =================== -->
+    <section class="screen" data-screen="trim" hidden>
+      <!-- empty: nothing added yet (Trim is always reachable) -->
+      <div class="stage" id="trim-empty" hidden>
         <div class="card">
-          <div class="disc-art spinning">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
+          <div class="movie-title">Nothing to trim yet</div>
+          <div class="state-note">
+            Add video files from your PC, or rip a disc first.
           </div>
-          <div class="movie-title" id="rip-title">Ripping…</div>
-          <div class="movie-meta" id="rip-task">Starting up</div>
-
-          <div class="progress">
-            <div class="progress-fill" id="rip-bar" style="width: 0%"></div>
-          </div>
-          <div class="state-sub" id="rip-percent">0%</div>
-
-          <button class="link-btn" id="btn-cancel-rip">Cancel</button>
+          <button class="btn-primary" id="btn-empty-add">Add Video Files</button>
+          <button class="link-btn" id="btn-empty-rip">Rip a disc instead</button>
         </div>
-      </section>
+      </div>
 
-      <!-- STATE: rip finished -->
-      <section id="state-ripped" hidden>
+      <!-- populated: the real workspace -->
+      <div class="trim-populated" id="trim-workspace" hidden>
+        <div class="workspace">
+          <aside class="sources">
+            <div class="sources-label">SOURCE SEGMENTS</div>
+            <div id="sources-list"></div>
+            <button class="add-source-btn" id="btn-rip-another-2">+ Rip Another Disc</button>
+            <button class="add-source-btn" id="btn-add-files">+ Add Video Files from PC</button>
+          </aside>
+
+          <div class="editor">
+          <div class="preview">
+            <!-- proxy still being made -->
+            <div class="preview-prep" id="preview-prep">
+              <div class="spinner"></div>
+              <div class="prep-text" id="prep-text">Preparing preview…</div>
+              <div class="prep-sub" id="prep-sub">
+                Making a smooth-scrubbing copy. This runs once per disc.
+              </div>
+              <div class="progress narrow">
+                <div class="progress-fill" id="prep-bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <video
+              id="preview-video"
+              class="preview-video"
+              hidden
+              playsinline
+            ></video>
+
+            <div class="preview-caption" id="preview-caption" hidden>0:00 / 0:00</div>
+          </div>
+
+          <div class="scrub-card">
+            <div class="scrub-toolbar">
+              <div>
+                <div class="scrub-title" id="scrub-title">—</div>
+                <div class="scrub-time" id="scrub-time">0:00</div>
+              </div>
+              <button class="btn-secondary" id="btn-play">Play</button>
+            </div>
+            <input
+              type="range"
+              id="seek"
+              class="seek"
+              min="0"
+              max="1000"
+              value="0"
+              step="1"
+              aria-label="Seek"
+            />
+          </div>
+          </div>
+        </div>
+
+        <div class="trim-footer">
+          <button class="btn-primary" id="btn-continue-export">Continue to Export</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================== EXPORT =================== -->
+    <section class="screen" data-screen="export" hidden>
+      <div class="stage">
         <div class="card">
-          <div class="disc-art">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
-          </div>
-          <div class="movie-title" id="ripped-title">Done</div>
-          <div class="movie-meta" id="ripped-meta">—</div>
-          <button class="btn-primary" id="btn-continue-trim">Continue to Trim</button>
-          <button class="link-btn" id="btn-rip-another">Rip another disc</button>
+          <div class="movie-title">Export</div>
+          <div class="state-note">Not built yet — this is the next screen after Trim.</div>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <!-- STATE: something went wrong talking to MakeMKV -->
-      <section id="state-error" hidden>
-        <div class="card">
-          <div class="disc-art">
-            <svg viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
-              <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
-            </svg>
-          </div>
-          <div class="movie-title">Couldn't read the disc</div>
-          <div class="state-note" id="error-detail">—</div>
-          <button class="link-btn" id="btn-retry">Try again</button>
-        </div>
-      </section>
-    </div>
-
+    <!-- helpers first, then the router (defines window.Router synchronously),
+         then the screen modules that register with it -->
+    <script src="format.js"></script>
+    <script src="project.js"></script>
+    <script src="store.js"></script>
+    <script src="sources.js"></script>
+    <script src="app.js"></script>
     <script src="rip.js"></script>
+    <script src="trim.js"></script>
+    <script src="export.js"></script>
   </body>
 </html>
