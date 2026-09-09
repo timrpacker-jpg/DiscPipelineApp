@@ -101,6 +101,38 @@
   const totalDuration = (project) =>
     project.clips.reduce((sum, c) => sum + clipDuration(c), 0);
 
+  // --- sequence time -------------------------------------
+  // The output is every ordered clip's kept range, concatenated. These map
+  // between "position in the final video" and "(which clip, offset in it)".
+
+  /** Seconds into the final video where `clipId` begins. */
+  function sequenceStartOf(project, clipId) {
+    let acc = 0;
+    for (const c of orderedClips(project)) {
+      if (c.id === clipId) return acc;
+      acc += clipDuration(c);
+    }
+    return acc;
+  }
+
+  /** Which clip is playing at sequence-time `seconds`, and how far into it. */
+  function clipAtSequenceTime(project, seconds) {
+    const ordered = orderedClips(project);
+    if (!ordered.length) return null;
+    let acc = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      const d = clipDuration(ordered[i]);
+      if (seconds < acc + d || i === ordered.length - 1) {
+        return {
+          clip: ordered[i],
+          offsetSeconds: Math.max(0, Math.min(d, seconds - acc)),
+        };
+      }
+      acc += d;
+    }
+    return null;
+  }
+
   /** Renumber `order` to 0..n-1 with no gaps, preserving current sequence. */
   function normalizeOrder(project) {
     orderedClips(project).forEach((c, i) => {
@@ -236,6 +268,8 @@
     removeSource,
     clipsForSourceCount,
     moveHandle,
+    sequenceStartOf,
+    clipAtSequenceTime,
     MIN_CLIP_SECONDS,
   };
 })();

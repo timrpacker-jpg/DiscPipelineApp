@@ -939,3 +939,45 @@ body {
 .nudge-popover.for-playhead .nudge-btn {
   color: var(--green); /* playhead nudge = green, matches the playhead */
 }
+
+/* ---- sequence scrubber (the assembled output) ---- */
+.sequence-bar {
+  position: relative;
+  height: 16px;
+  margin-top: 10px;
+  border-radius: 6px;
+  background: var(--line);
+  overflow: hidden;
+  cursor: pointer;
+}
+.seq-seg {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: var(--accent);
+  opacity: 0.28;
+  border-right: 1px solid var(--card);
+}
+.seq-seg.current {
+  opacity: 0.55;
+}
+.seq-playhead {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--green);
+  z-index: 3;
+  pointer-events: none;
+}
+.seq-playhead::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--green);
+}

@@ -26,6 +26,13 @@
   let scrubbing = false; // true while dragging the playhead
   let trimming = false; // true while dragging a red trim handle
 
+  // Sequence playback: playing the assembled output straight through,
+  // crossing clip boundaries (seamlessly when the next clip is from the
+  // same source — the "removed a word, does the cut land" case).
+  let playingSequence = false;
+  let boundaryTimer = null;
+  let advancing = false;
+
   // What the ◄ ► nudge popover and the keyboard arrows act on: the last
   // thing clicked. { kind: 'playhead' } or { kind: 'handle', clipId, edge }.
   let nudgeTarget = null;
@@ -45,6 +52,7 @@
   function selectClip(clipId) {
     const project = Store.project;
     if (!project) return;
+    if (playingSequence) stopSequence();
     project.selectedClipId = clipId;
 
     const clip = P.clipById(project, clipId);
@@ -349,8 +357,159 @@
     playheadSeconds = Math.max(0, Math.min(dur || seconds, seconds));
     previewFrame(playheadSeconds);
     updatePlayhead();
+    updateSequencePlayhead();
     updateCaption();
     positionNudgePopover(); // follows the playhead when it's the target
+  }
+
+  // --- sequence scrubber (assembled output) ------------------
+  function sequenceSeconds() {
+    const clip = selectedClip();
+    if (!clip) return 0;
+    const within = Math.max(
+      0,
+      Math.min(P.clipDuration(clip), playheadSeconds - clip.startSeconds),
+    );
+    return P.sequenceStartOf(Store.project, clip.id) + within;
+  }
+
+  function renderSequenceBar() {
+    const bar = $('sequence-bar');
+    bar.innerHTML = '';
+    const project = Store.project;
+    const total = project ? P.totalDuration(project) : 0;
+    bar.hidden = !total;
+    if (!total) return;
+
+    let acc = 0;
+    for (const clip of P.orderedClips(project)) {
+      const d = P.clipDuration(clip);
+      const seg = document.createElement('div');
+      seg.className =
+        'seq-seg' + (clip.id === project.selectedClipId ? ' current' : '');
+      seg.style.left = `${(acc / total) * 100}%`;
+      seg.style.width = `${(d / total) * 100}%`;
+      bar.appendChild(seg);
+      acc += d;
+    }
+    const ph = document.createElement('div');
+    ph.className = 'seq-playhead';
+    ph.id = 'seq-playhead';
+    bar.appendChild(ph);
+    updateSequencePlayhead();
+  }
+
+  function updateSequencePlayhead() {
+    const ph = $('seq-playhead');
+    if (!ph) return;
+    const total = P.totalDuration(Store.project);
+    if (!total) return;
+    ph.style.left = `${Math.max(0, Math.min(100, (sequenceSeconds() / total) * 100))}%`;
+  }
+
+  // Jump the preview to a point in the assembled output.
+  function gotoSequenceTime(seconds, { play = false } = {}) {
+    const hit = P.clipAtSequenceTime(Store.project, seconds);
+    if (!hit) return;
+    const target = hit.clip.startSeconds + hit.offsetSeconds;
+
+    if (hit.clip.sourceId !== activeSourceId) {
+      loadSource(hit.clip.sourceId, { keepSelection: true });
+    }
+    Store.project.selectedClipId = hit.clip.id;
+    playheadSeconds = target;
+    previewFrame(target);
+    renderAll();
+
+    if (play) startSequenceFromHere();
+  }
+
+  function startSequenceFromHere() {
+    const clip = selectedClip();
+    if (!clip) return;
+    playheadSeconds = Math.max(
+      clip.startSeconds,
+      Math.min(clip.endSeconds, playheadSeconds),
+    );
+    previewFrame(playheadSeconds);
+    playingSequence = true;
+    video.play();
+    scheduleBoundary();
+  }
+
+  function stopSequence() {
+    playingSequence = false;
+    clearTimeout(boundaryTimer);
+    boundaryTimer = null;
+    if (!video.paused) video.pause();
+  }
+
+  // Fire `advance()` right when the current clip hits its out-point.
+  // Timer-driven for precision, with a timeupdate backstop below.
+  function scheduleBoundary() {
+    clearTimeout(boundaryTimer);
+    if (!playingSequence) return;
+    const clip = selectedClip();
+    if (!clip) return;
+    const rate = video.playbackRate || 1;
+    const remainingMs = ((clip.endSeconds - video.currentTime) / rate) * 1000;
+    boundaryTimer = setTimeout(
+      () => {
+        if (video.currentTime < clip.endSeconds - 0.03) {
+          scheduleBoundary(); // woke early — wait out the rest
+        } else {
+          advance();
+        }
+      },
+      Math.max(0, remainingMs),
+    );
+  }
+
+  function advance() {
+    if (advancing || !playingSequence) return;
+    advancing = true;
+
+    const ordered = P.orderedClips(Store.project);
+    const idx = ordered.findIndex((c) => c.id === Store.project.selectedClipId);
+    const next = ordered[idx + 1];
+
+    if (!next) {
+      stopSequence();
+      advancing = false;
+      return;
+    }
+
+    Store.project.selectedClipId = next.id;
+
+    if (next.sourceId === activeSourceId) {
+      // same proxy — a tiny seek, effectively seamless
+      playheadSeconds = next.startSeconds;
+      video.currentTime = next.startSeconds;
+      renderAll();
+      advancing = false;
+      scheduleBoundary();
+    } else {
+      // different source — swap the proxy, resume when it's ready
+      activeSourceId = next.sourceId;
+      playheadSeconds = next.startSeconds;
+      const src = P.sourceById(Store.project, next.sourceId);
+      const url = Sources.mediaUrlFor(src);
+      const onReady = () => {
+        video.removeEventListener('canplay', onReady);
+        video.currentTime = next.startSeconds;
+        video.play();
+        renderAll();
+        advancing = false;
+        scheduleBoundary();
+      };
+      video.addEventListener('canplay', onReady);
+      if (url && video.src !== url) {
+        video.src = url;
+        video.load();
+      } else {
+        onReady();
+      }
+    }
   }
 
   function drag(onMove, onUp) {
@@ -375,6 +534,7 @@
       // put, and the preview returns to it when you let go.
       const clipId = seg.dataset.clipId;
       const edge = handle.dataset.edge;
+      stopSequence();
       selectClip(clipId);
       setNudgeTarget({ kind: 'handle', clipId, edge });
       trimming = true;
@@ -394,6 +554,7 @@
     }
 
     // anywhere else on the strip: scrub the playhead
+    stopSequence();
     setNudgeTarget({ kind: 'playhead' });
     scrubbing = true;
     seekTo(pointerSeconds(e.clientX));
@@ -530,8 +691,20 @@
     // preview while trimming, snap-back, etc.) fires timeupdate too while
     // paused — those must never move the playhead.
     if (video.paused || scrubbing || trimming) return;
+
+    // Backstop for the boundary timer: if playback has run past the
+    // current clip's out-point, cut to the next clip now.
+    if (playingSequence && !advancing) {
+      const clip = selectedClip();
+      if (clip && video.currentTime >= clip.endSeconds - 0.02) {
+        advance();
+        return;
+      }
+    }
+
     playheadSeconds = video.currentTime;
     updatePlayhead();
+    updateSequencePlayhead();
     updateCaption();
   });
   video.addEventListener('play', () => {
@@ -545,9 +718,13 @@
   video.addEventListener('error', () =>
     showPrepError('The preview file could not be played.'),
   );
+  // Play = play the assembled output from the playhead, through every clip.
   $('btn-play').addEventListener('click', () => {
-    if (video.paused) video.play();
-    else video.pause();
+    if (playingSequence || !video.paused) {
+      stopSequence();
+    } else {
+      startSequenceFromHere();
+    }
   });
 
   function updateCaption() {
@@ -572,7 +749,24 @@
     renderSources();
     renderTimeline();
     renderOutput();
+    renderSequenceBar();
   }
+
+  // seek by clicking the sequence bar
+  $('sequence-bar').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const bar = $('sequence-bar');
+    const total = P.totalDuration(Store.project);
+    if (!total) return;
+    stopSequence();
+    const scrub = (clientX) => {
+      const rect = bar.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      gotoSequenceTime(frac * total);
+    };
+    scrub(e.clientX);
+    drag((ev) => scrub(ev.clientX));
+  });
 
   // --- events ------------------------------------------
   window.addEventListener('source:added', (e) => {
