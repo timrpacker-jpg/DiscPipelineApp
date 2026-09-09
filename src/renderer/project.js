@@ -109,6 +109,95 @@
     return project;
   }
 
+  // Smallest clip we allow, so handles can't cross or collapse to nothing.
+  const MIN_CLIP_SECONDS = 0.25;
+
+  /**
+   * Split `clip` at `atSeconds` (an absolute position in its source). The
+   * original clip keeps [start, at]; a new clip takes [at, end] and slots
+   * in right after it in the output order. Returns the new clip, or null
+   * if `atSeconds` isn't strictly inside the clip.
+   */
+  function splitClip(project, clipId, atSeconds) {
+    const clip = clipById(project, clipId);
+    if (!clip) return null;
+    if (
+      atSeconds <= clip.startSeconds + MIN_CLIP_SECONDS ||
+      atSeconds >= clip.endSeconds - MIN_CLIP_SECONDS
+    ) {
+      return null;
+    }
+
+    const tail = {
+      id: newId(),
+      sourceId: clip.sourceId,
+      startSeconds: atSeconds,
+      endSeconds: clip.endSeconds,
+      order: clip.order + 0.5, // normalizeOrder turns this into a real slot
+    };
+    clip.endSeconds = atSeconds;
+    project.clips.push(tail);
+    normalizeOrder(project);
+    return tail;
+  }
+
+  /** Remove a clip. Returns the id of a sensible next selection, or null. */
+  function deleteClip(project, clipId) {
+    const idx = project.clips.findIndex((c) => c.id === clipId);
+    if (idx === -1) return null;
+
+    const ordered = orderedClips(project);
+    const orderedIdx = ordered.findIndex((c) => c.id === clipId);
+    project.clips.splice(idx, 1);
+    normalizeOrder(project);
+
+    const remaining = orderedClips(project);
+    if (!remaining.length) return null;
+    return (remaining[orderedIdx] ?? remaining[remaining.length - 1]).id;
+  }
+
+  /**
+   * Move a clip's start or end handle to `seconds`, clamped so it stays
+   * inside its source and doesn't cross the source's other clips or
+   * collapse below MIN_CLIP_SECONDS.
+   */
+  function moveHandle(project, clipId, edge, seconds) {
+    const clip = clipById(project, clipId);
+    if (!clip) return;
+    const source = sourceById(project, clip.sourceId);
+    const maxDur = source?.durationSeconds ?? clip.endSeconds;
+
+    const siblings = clipsForSource(project, clip.sourceId).filter(
+      (c) => c.id !== clipId,
+    );
+    const prevEnd = Math.max(
+      0,
+      ...siblings.filter((c) => c.endSeconds <= clip.startSeconds).map((c) => c.endSeconds),
+    );
+    const nextStart = Math.min(
+      maxDur,
+      ...siblings
+        .filter((c) => c.startSeconds >= clip.endSeconds)
+        .map((c) => c.startSeconds),
+    );
+
+    if (edge === 'start') {
+      clip.startSeconds = clamp(
+        seconds,
+        prevEnd,
+        clip.endSeconds - MIN_CLIP_SECONDS,
+      );
+    } else {
+      clip.endSeconds = clamp(
+        seconds,
+        clip.startSeconds + MIN_CLIP_SECONDS,
+        nextStart,
+      );
+    }
+  }
+
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
   window.Project = {
     createProject,
     addSource,
@@ -119,5 +208,9 @@
     clipDuration,
     totalDuration,
     normalizeOrder,
+    splitClip,
+    deleteClip,
+    moveHandle,
+    MIN_CLIP_SECONDS,
   };
 })();

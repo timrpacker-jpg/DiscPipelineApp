@@ -554,17 +554,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
 }
 .scrub-title {
   font-size: 13px;
   font-weight: 600;
-}
-.scrub-time {
-  font-size: 12px;
-  color: var(--text-faint);
-  font-family: 'SF Mono', 'Consolas', monospace;
-  margin-top: 2px;
 }
 .btn-secondary {
   font-size: 13px;
@@ -657,4 +650,254 @@ body {
 }
 .trim-populated .workspace {
   flex: 1;
+}
+
+/* ============ TRIM TIMELINE ============ */
+
+.tool-btns {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tool-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text);
+}
+.tool-btn:hover {
+  background: var(--line);
+}
+.tool-btn.danger {
+  color: #ff3b30;
+}
+
+/* the timeline row — overflow hidden so handles stay inside it */
+.timeline {
+  position: relative;
+  height: 46px;
+  background: var(--bg);
+  border-radius: 10px;
+  overflow: hidden;
+  user-select: none;
+  cursor: pointer;
+}
+.seg {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+.seg.kept {
+  background: var(--accent);
+  opacity: 0.32;
+}
+.seg.kept.selected {
+  opacity: 1;
+  z-index: 2;
+}
+.seg.discarded {
+  background: repeating-linear-gradient(
+    45deg,
+    #e5e5e7,
+    #e5e5e7 5px,
+    #ededee 5px,
+    #ededee 10px
+  );
+}
+
+/* red bracket handles on the selected kept segment */
+.trim-handle {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 10px;
+  cursor: ew-resize;
+  z-index: 4;
+}
+.trim-handle.left {
+  left: 0;
+  border-left: 4px solid #ff3b30;
+  border-top: 4px solid #ff3b30;
+  border-bottom: 4px solid #ff3b30;
+  border-radius: 4px 0 0 4px;
+}
+.trim-handle.right {
+  right: 0;
+  border-right: 4px solid #ff3b30;
+  border-top: 4px solid #ff3b30;
+  border-bottom: 4px solid #ff3b30;
+  border-radius: 0 4px 4px 0;
+}
+
+/* green playhead — thicker than a hairline. Non-interactive: the whole
+   timeline handles scrubbing, so the playhead never blocks a handle. */
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--green);
+  z-index: 3;
+  pointer-events: none;
+}
+.playhead::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: -4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+/* ---- output strip (bottom) ---- */
+.output-strip {
+  width: 100%;
+  max-width: 1180px;
+  padding: 0 24px 10px 24px;
+  flex-shrink: 0;
+}
+.output-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.output-toggle {
+  display: flex;
+  background: var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.toggle-opt {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: var(--sans);
+}
+.toggle-opt.selected {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.output-summary {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-weight: 500;
+}
+.output-track {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  overflow-x: auto;
+  min-height: 60px;
+}
+.chip {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 9px 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  min-width: 150px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  font-family: var(--sans);
+  text-align: left;
+}
+.chip.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.chip-text {
+  display: flex;
+  flex-direction: column;
+}
+.chip-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.chip-dur {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.chip-arrow {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+/* ---- frame-nudge popover ---- */
+/* extra headroom above the timeline so the popover has room to appear */
+.timeline-wrap {
+  position: relative;
+  margin-top: 46px;
+}
+.nudge-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--card);
+  border-radius: 10px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 72px;
+  height: 38px;
+  padding: 0 5px;
+  z-index: 10;
+}
+.nudge-popover::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -6px;
+  border: 6px solid transparent;
+  border-top-color: var(--card);
+}
+.nudge-btn {
+  flex: 1 1 0;
+  height: 30px;
+  border-radius: 7px;
+  border: none;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #ff3b30; /* handle nudge = red, matches the brackets */
+}
+.nudge-btn:hover {
+  background: var(--bg);
+}
+.nudge-popover.for-playhead .nudge-btn {
+  color: var(--green); /* playhead nudge = green, matches the playhead */
 }

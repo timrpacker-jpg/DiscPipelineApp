@@ -242,24 +242,43 @@
 
           <div class="scrub-card">
             <div class="scrub-toolbar">
-              <div>
-                <div class="scrub-title" id="scrub-title">—</div>
-                <div class="scrub-time" id="scrub-time">0:00</div>
+              <div class="scrub-title" id="scrub-title">—</div>
+              <div class="tool-btns">
+                <button class="btn-secondary" id="btn-play">Play</button>
+                <button class="tool-btn" id="tool-split" title="Split at playhead">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l12 12M18 9L6 21M9 3h6M12 3v4"/></svg>
+                </button>
+                <button class="tool-btn danger" id="tool-delete" title="Delete this segment">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+                </button>
               </div>
-              <button class="btn-secondary" id="btn-play">Play</button>
             </div>
-            <input
-              type="range"
-              id="seek"
-              class="seek"
-              min="0"
-              max="1000"
-              value="0"
-              step="1"
-              aria-label="Seek"
-            />
+            <div class="timeline-wrap">
+              <div class="timeline" id="timeline"></div>
+              <!-- frame-nudge popover — floats above the last-clicked
+                   handle or the playhead; outside the timeline's clip -->
+              <div class="nudge-popover" id="nudge-popover" hidden>
+                <button class="nudge-btn" data-dir="-1" title="Back one frame (←)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M15 18l-6-6 6-6"/></svg>
+                </button>
+                <button class="nudge-btn" data-dir="1" title="Forward one frame (→)">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M9 18l6-6-6-6"/></svg>
+                </button>
+              </div>
+            </div>
           </div>
           </div>
+        </div>
+
+        <div class="output-strip">
+          <div class="output-header">
+            <div class="output-toggle" id="output-toggle">
+              <button class="toggle-opt" data-mode="merged">One Merged File</button>
+              <button class="toggle-opt" data-mode="per-segment">One File Per Segment</button>
+            </div>
+            <div class="output-summary" id="output-summary">—</div>
+          </div>
+          <div class="output-track" id="output-track"></div>
         </div>
 
         <div class="trim-footer">

@@ -1,7 +1,11 @@
-// Trim screen. This chunk: sources sidebar, a working video preview that
-// plays the proxy (or the original when it's already playable), a basic
-// seek bar, and the "preparing preview" state while ffmpeg builds a proxy.
-// The LosslessCut-style segment timeline with drag handles is next.
+// Trim screen. Sources sidebar, video preview on the proxy, and the
+// LosslessCut-style segment timeline: kept segments solid, discarded
+// hatched, the selected segment carrying red bracket handles, a green
+// playhead, plus Split / Delete and the output track.
+//
+// One selection (project.selectedClipId) drives everything: the sidebar,
+// the timeline, the output track and which source is in the preview all
+// read from it. Neither panel is "in charge" — they're views of one list.
 
 (function () {
   const api = window.discPipeline;
@@ -10,84 +14,70 @@
   const Store = window.Store;
   const Sources = window.Sources;
 
-  const screen = document.querySelector('.screen[data-screen="trim"]');
   const $ = (id) => document.getElementById(id);
-
   const video = $('preview-video');
   const prep = $('preview-prep');
   const caption = $('preview-caption');
-  const seek = $('seek');
+  const timelineEl = $('timeline');
 
-  let activeSourceId = null;
+  let activeSourceId = null; // source currently in the preview
+  let videoDuration = 0; // known once metadata loads
+  let playheadSeconds = 0; // the timeline's own position (drives Split)
+  let scrubbing = false; // true while dragging the playhead
+  let trimming = false; // true while dragging a red trim handle
 
-  // --- empty vs populated ------------------------------------
-  // Trim is always reachable from the stepper. With nothing added it's
-  // just an "add media" prompt; the full workspace appears once a source
-  // exists.
+  // What the ◄ ► nudge popover and the keyboard arrows act on: the last
+  // thing clicked. { kind: 'playhead' } or { kind: 'handle', clipId, edge }.
+  let nudgeTarget = null;
+  const nudgePopover = $('nudge-popover');
+
+  // --- empty vs populated -------------------------------------
   function updateShell() {
     const hasSources = (Store.project?.sources.length ?? 0) > 0;
     $('trim-empty').hidden = hasSources;
     $('trim-workspace').hidden = !hasSources;
-    $('btn-continue-export').disabled =
-      (Store.project?.clips.length ?? 0) === 0;
   }
 
-  // --- sources sidebar ------------------------------------------
-  function renderSources() {
+  // --- selection ---------------------------------------------
+  const selectedClip = () =>
+    P.clipById(Store.project, Store.project?.selectedClipId);
+
+  function selectClip(clipId) {
     const project = Store.project;
-    const list = $('sources-list');
-    list.innerHTML = '';
     if (!project) return;
+    project.selectedClipId = clipId;
 
-    for (const source of project.sources) {
-      const card = document.createElement('button');
-      card.className = 'source-card';
-      card.classList.toggle('active', source.id === activeSourceId);
-
-      let status;
-      if (source.probeError) status = "Couldn't read file";
-      else if (source.proxyError) status = 'Preview failed';
-      else if (source.proxyPath || source.playableInChromium) {
-        status = source.durationSeconds ? timecode(source.durationSeconds) : 'Ready';
-      } else if (Sources.isProxying(source.id)) status = 'Preparing…';
-      else status = 'Queued';
-
-      card.innerHTML = `
-        <div class="source-thumb"></div>
-        <div class="source-info">
-          <div class="source-name">${escapeHtml(source.name)}</div>
-          <div class="source-meta">${status}</div>
-        </div>`;
-      card.addEventListener('click', () => loadSource(source.id));
-      list.appendChild(card);
+    const clip = P.clipById(project, clipId);
+    if (clip && clip.sourceId !== activeSourceId) {
+      loadSource(clip.sourceId, { keepSelection: true });
     }
+    Store.touch();
   }
 
-  const escapeHtml = (s) =>
-    String(s).replace(/[&<>"]/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-    })[c]);
-
-  // --- loading a source into the preview ----------------------
-  function loadSource(sourceId) {
+  // --- source -> preview -------------------------------------
+  function loadSource(sourceId, { keepSelection = false } = {}) {
     const source = P.sourceById(Store.project, sourceId);
     if (!source) return;
     activeSourceId = sourceId;
+    playheadSeconds = 0;
+    nudgeTarget = null;
+    nudgePopover.hidden = true;
     $('scrub-title').textContent = source.name;
 
+    if (!keepSelection) {
+      const first = P.clipsForSource(Store.project, sourceId)[0];
+      Store.project.selectedClipId = first?.id ?? null;
+    }
+
     const url = Sources.mediaUrlFor(source);
-    if (url) {
-      showVideo(url);
-    } else if (source.proxyError || source.probeError) {
+    if (url) showVideo(url);
+    else if (source.proxyError || source.probeError) {
       showPrepError(source.proxyError || source.probeError);
     } else {
       showPrep();
-      Sources.ensureProxy(source); // no-op if already running
+      Sources.ensureProxy(source);
     }
-    renderSources();
+    renderAll();
   }
 
   function showVideo(url) {
@@ -99,7 +89,6 @@
       video.load();
     }
   }
-
   function showPrep() {
     video.hidden = true;
     caption.hidden = true;
@@ -109,7 +98,6 @@
     $('prep-sub').textContent =
       'Making a smooth-scrubbing copy. This runs once per source.';
   }
-
   function showPrepError(message) {
     video.hidden = true;
     caption.hidden = true;
@@ -125,48 +113,426 @@
     $('prep-text').textContent = `Preparing preview… ${percent}%`;
   });
 
-  // --- preview transport ------------------------------------
-  video.addEventListener('loadedmetadata', updateCaption);
-  video.addEventListener('timeupdate', () => {
-    if (!seek.matches(':active') && video.duration) {
-      seek.value = String(Math.round((video.currentTime / video.duration) * 1000));
+  // --- the source's own duration ----------------------------
+  function sourceDuration() {
+    const source = P.sourceById(Store.project, activeSourceId);
+    return source?.durationSeconds || videoDuration || 0;
+  }
+
+  // --- rendering: sidebar ----------------------------------
+  function renderSources() {
+    const project = Store.project;
+    const list = $('sources-list');
+    list.innerHTML = '';
+    if (!project) return;
+
+    for (const source of project.sources) {
+      const clips = P.clipsForSource(project, source.id);
+      const selectedHere = clips.some((c) => c.id === project.selectedClipId);
+
+      const card = document.createElement('button');
+      card.className = 'source-card';
+      card.classList.toggle('active', selectedHere || source.id === activeSourceId);
+
+      let status;
+      if (source.probeError) status = "Couldn't read file";
+      else if (source.proxyError) status = 'Preview failed';
+      else if (source.proxyPath || source.playableInChromium) {
+        const kept = clips.reduce((s, c) => s + P.clipDuration(c), 0);
+        status = clips.length
+          ? `${timecode(kept)} kept`
+          : 'nothing kept';
+      } else if (Sources.isProxying(source.id)) status = 'Preparing…';
+      else status = 'Queued';
+
+      card.innerHTML = `
+        <div class="source-thumb"></div>
+        <div class="source-info">
+          <div class="source-name">${escapeHtml(source.name)}</div>
+          <div class="source-meta">${status}</div>
+        </div>`;
+      card.addEventListener('click', () => {
+        if (source.id === activeSourceId) {
+          const first = P.clipsForSource(project, source.id)[0];
+          if (first) selectClip(first.id);
+        } else {
+          loadSource(source.id);
+        }
+      });
+      list.appendChild(card);
     }
-    updateCaption();
-  });
-  video.addEventListener('play', () => ($('btn-play').textContent = 'Pause'));
-  video.addEventListener('pause', () => ($('btn-play').textContent = 'Play'));
-  video.addEventListener('error', () => {
-    showPrepError('The preview file could not be played.');
+  }
+
+  const escapeHtml = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+    })[c]);
+
+  // --- rendering: timeline --------------------------------
+  //
+  // renderTimeline() does a full rebuild — only on structural changes
+  // (clips added/removed/resized, selection). updatePlayhead() just nudges
+  // the playhead element and runs every frame during playback/scrub.
+
+  let playheadEl = null;
+
+  function renderTimeline() {
+    const project = Store.project;
+    timelineEl.innerHTML = '';
+    playheadEl = null;
+    const dur = sourceDuration();
+    if (!project || !activeSourceId || !dur) return;
+
+    const clips = P.clipsForSource(project, activeSourceId);
+    const pctOf = (s) => `${(s / dur) * 100}%`;
+
+    let cursor = 0;
+    for (const clip of clips) {
+      if (clip.startSeconds > cursor) addSeg('discarded', cursor, clip.startSeconds, null);
+      addSeg(
+        'kept' + (clip.id === project.selectedClipId ? ' selected' : ''),
+        clip.startSeconds,
+        clip.endSeconds,
+        clip,
+      );
+      cursor = clip.endSeconds;
+    }
+    if (cursor < dur) addSeg('discarded', cursor, dur, null);
+
+    playheadEl = document.createElement('div');
+    playheadEl.className = 'playhead';
+    timelineEl.appendChild(playheadEl);
+    updatePlayhead();
+    positionNudgePopover(); // handle positions may have shifted
+
+    function addSeg(cls, from, to, clip) {
+      const seg = document.createElement('div');
+      seg.className = `seg ${cls}`;
+      seg.style.left = pctOf(from);
+      seg.style.width = pctOf(to - from);
+      if (clip) {
+        seg.dataset.clipId = clip.id;
+        if (cls.includes('selected')) {
+          for (const edge of ['start', 'end']) {
+            const h = document.createElement('div');
+            h.className = `trim-handle ${edge === 'start' ? 'left' : 'right'}`;
+            h.dataset.edge = edge;
+            seg.appendChild(h);
+          }
+        }
+      }
+      timelineEl.appendChild(seg);
+    }
+  }
+
+  // The playhead is the timeline's OWN state — not read back from the
+  // <video>. Clicking always moves it; we ask the video to follow, but the
+  // playhead doesn't wait on (or depend on) the video succeeding.
+  function updatePlayhead() {
+    if (!playheadEl) return;
+    const dur = sourceDuration();
+    if (!dur) return;
+    playheadEl.style.left = `${Math.max(0, Math.min(100, (playheadSeconds / dur) * 100))}%`;
+    // NOT the popover — that only moves on deliberate actions, never on
+    // every playback frame (that was the jank).
+  }
+
+  // --- frame nudging -------------------------------------
+  const frameSeconds = () => {
+    const src = P.sourceById(Store.project, activeSourceId);
+    return 1 / (src?.fps || 25);
+  };
+
+  function setNudgeTarget(target) {
+    nudgeTarget = target;
+    nudgePopover.classList.toggle('for-playhead', target?.kind === 'playhead');
+    positionNudgePopover();
+  }
+
+  // Place the popover above whatever it targets. It lives in .timeline-wrap
+  // (outside the timeline's overflow:hidden), so it can sit above the row.
+  // Hidden while the video is playing — you nudge when paused.
+  function positionNudgePopover() {
+    const dur = sourceDuration();
+    if (!nudgeTarget || !dur || !activeSourceId || !video.paused) {
+      nudgePopover.hidden = true;
+      return;
+    }
+    let seconds;
+    if (nudgeTarget.kind === 'playhead') {
+      seconds = playheadSeconds;
+    } else {
+      const clip = P.clipById(Store.project, nudgeTarget.clipId);
+      if (!clip) {
+        nudgePopover.hidden = true;
+        return;
+      }
+      seconds = nudgeTarget.edge === 'start' ? clip.startSeconds : clip.endSeconds;
+    }
+    nudgePopover.hidden = false; // un-hide first so offsetWidth is real
+    // Keep the whole popover on screen: clamp by its own half-width.
+    const halfPct =
+      ((nudgePopover.offsetWidth / 2 + 4) / (timelineEl.clientWidth || 1)) * 100;
+    const raw = (seconds / dur) * 100;
+    nudgePopover.style.left = `${Math.max(halfPct, Math.min(100 - halfPct, raw))}%`;
+  }
+
+  function nudge(frames) {
+    if (!nudgeTarget) return;
+    video.pause();
+    const delta = frames * frameSeconds();
+
+    if (nudgeTarget.kind === 'playhead') {
+      seekTo(playheadSeconds + delta);
+      return;
+    }
+    const clip = P.clipById(Store.project, nudgeTarget.clipId);
+    if (!clip) return;
+    const from = nudgeTarget.edge === 'start' ? clip.startSeconds : clip.endSeconds;
+    P.moveHandle(Store.project, nudgeTarget.clipId, nudgeTarget.edge, from + delta);
+    const moved = P.clipById(Store.project, nudgeTarget.clipId);
+    trimming = true; // don't let the resulting seek drag the playhead
+    previewFrame(nudgeTarget.edge === 'start' ? moved.startSeconds : moved.endSeconds);
+    setTimeout(() => {
+      trimming = false;
+    }, 100);
+    Store.touch();
+    positionNudgePopover();
+  }
+
+  nudgePopover.addEventListener('click', (e) => {
+    const dir = e.target.closest('[data-dir]')?.dataset.dir;
+    if (dir) nudge(Number(dir));
   });
 
-  seek.addEventListener('input', () => {
-    if (video.duration) {
-      video.currentTime = (Number(seek.value) / 1000) * video.duration;
-      updateCaption();
+  // keyboard ← / → nudge the last-clicked target, frame by frame
+  window.addEventListener('keydown', (e) => {
+    if (window.Router.current !== 'trim' || !nudgeTarget) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      nudge(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nudge(1);
     }
   });
+
+  // --- one mousedown handler for the whole timeline ---------
+  function pointerSeconds(clientX) {
+    const rect = timelineEl.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return frac * sourceDuration();
+  }
+
+  // Move the video to `seconds` without disturbing anything else. Used for
+  // the trim-handle live preview.
+  function previewFrame(seconds) {
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      try {
+        video.currentTime = Math.max(0, Math.min(video.duration, seconds));
+      } catch {
+        /* not seekable yet */
+      }
+    }
+  }
+
+  // Move the playhead (the user's mark) AND take the video with it.
+  function seekTo(seconds) {
+    const dur = sourceDuration();
+    playheadSeconds = Math.max(0, Math.min(dur || seconds, seconds));
+    previewFrame(playheadSeconds);
+    updatePlayhead();
+    updateCaption();
+    positionNudgePopover(); // follows the playhead when it's the target
+  }
+
+  function drag(onMove, onUp) {
+    const move = (ev) => onMove(ev);
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      onUp?.();
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  timelineEl.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const handle = e.target.closest('.trim-handle');
+    const seg = e.target.closest('.seg.kept');
+
+    if (handle && seg) {
+      // drag a trim bracket. The preview shows the frame at the edge
+      // you're dragging, but the green playhead — your own mark — stays
+      // put, and the preview returns to it when you let go.
+      const clipId = seg.dataset.clipId;
+      const edge = handle.dataset.edge;
+      selectClip(clipId);
+      setNudgeTarget({ kind: 'handle', clipId, edge });
+      trimming = true;
+      drag(
+        (ev) => {
+          P.moveHandle(Store.project, clipId, edge, pointerSeconds(ev.clientX));
+          const clip = P.clipById(Store.project, clipId);
+          if (clip) previewFrame(edge === 'start' ? clip.startSeconds : clip.endSeconds);
+          Store.touch(); // structural — full re-render
+        },
+        () => {
+          trimming = false;
+          previewFrame(playheadSeconds); // snap the preview back to the mark
+        },
+      );
+      return;
+    }
+
+    // anywhere else on the strip: select the clip under the pointer (if
+    // any) and scrub the playhead
+    if (seg) selectClip(seg.dataset.clipId);
+    setNudgeTarget({ kind: 'playhead' });
+    scrubbing = true;
+    seekTo(pointerSeconds(e.clientX));
+    drag(
+      (ev) => seekTo(pointerSeconds(ev.clientX)),
+      () => {
+        scrubbing = false;
+      },
+    );
+  });
+
+  // --- tools ---------------------------------------------
+  $('tool-split').addEventListener('click', () => {
+    const clip = selectedClip();
+    if (!clip) return;
+    const tail = P.splitClip(Store.project, clip.id, playheadSeconds);
+    if (tail) {
+      Store.project.selectedClipId = tail.id;
+      Store.touch();
+    }
+  });
+
+  $('tool-delete').addEventListener('click', () => {
+    const clip = selectedClip();
+    if (!clip) return;
+    const nextId = P.deleteClip(Store.project, clip.id);
+    Store.project.selectedClipId = nextId;
+    Store.touch();
+  });
+
+  // --- rendering: output track ---------------------------
+  function renderOutput() {
+    const project = Store.project;
+    const track = $('output-track');
+    track.innerHTML = '';
+    if (!project) return;
+
+    const ordered = P.orderedClips(project);
+    ordered.forEach((clip, i) => {
+      const source = P.sourceById(project, clip.sourceId);
+      const full =
+        Math.abs(P.clipDuration(clip) - (source?.durationSeconds ?? 0)) < 0.5;
+
+      const chip = document.createElement('button');
+      chip.className = 'chip';
+      chip.classList.toggle('selected', clip.id === project.selectedClipId);
+      chip.innerHTML = `
+        <span class="chip-dot"></span>
+        <span class="chip-text">
+          <span class="chip-name">${escapeHtml(source?.name ?? '—')}</span>
+          <span class="chip-dur">${timecode(P.clipDuration(clip))} ${full ? '(full)' : '(trimmed)'}</span>
+        </span>`;
+      chip.addEventListener('click', () => selectClip(clip.id));
+      track.appendChild(chip);
+
+      if (i < ordered.length - 1) {
+        const arrow = document.createElement('span');
+        arrow.className = 'chip-arrow';
+        arrow.textContent = '→';
+        track.appendChild(arrow);
+      }
+    });
+
+    // summary line reflects the merge/split toggle
+    const total = P.totalDuration(project);
+    const n = ordered.length;
+    $('output-summary').textContent =
+      project.outputMode === 'per-segment'
+        ? `${n} file${n === 1 ? '' : 's'} · ${timecode(total)} total`
+        : `1 merged file · ${timecode(total)}`;
+
+    for (const btn of $('output-toggle').children) {
+      btn.classList.toggle('selected', btn.dataset.mode === project.outputMode);
+    }
+    $('btn-continue-export').disabled = n === 0;
+  }
+
+  $('output-toggle').addEventListener('click', (e) => {
+    const mode = e.target.closest('[data-mode]')?.dataset.mode;
+    if (mode && Store.project) {
+      Store.project.outputMode = mode;
+      Store.touch();
+    }
+  });
+
+  // --- preview transport --------------------------------
+  video.addEventListener('loadedmetadata', () => {
+    videoDuration = video.duration || 0;
+    playheadSeconds = video.currentTime || 0;
+    renderTimeline();
+    updateCaption();
+  });
+  video.addEventListener('timeupdate', () => {
+    // The playhead follows real PLAYBACK only. A programmatic seek (frame
+    // preview while trimming, snap-back, etc.) fires timeupdate too while
+    // paused — those must never move the playhead.
+    if (video.paused || scrubbing || trimming) return;
+    playheadSeconds = video.currentTime;
+    updatePlayhead();
+    updateCaption();
+  });
+  video.addEventListener('play', () => {
+    $('btn-play').textContent = 'Pause';
+    nudgePopover.hidden = true; // no nudging mid-playback
+  });
+  video.addEventListener('pause', () => {
+    $('btn-play').textContent = 'Play';
+    positionNudgePopover(); // bring it back at the current target
+  });
+  video.addEventListener('error', () =>
+    showPrepError('The preview file could not be played.'),
+  );
   $('btn-play').addEventListener('click', () => {
     if (video.paused) video.play();
     else video.pause();
   });
 
   function updateCaption() {
-    const d = video.duration || 0;
-    caption.textContent = `${timecode(video.currentTime)} / ${timecode(d)}`;
-    $('scrub-time').textContent = timecode(video.currentTime);
+    // Only the in-preview overlay shows the running time now.
+    const d = sourceDuration();
+    caption.textContent = `${timecode(playheadSeconds)} / ${timecode(d)}`;
   }
 
-  // --- adding more sources from here ---------------------------
+  // --- adding sources from here -------------------------
   async function addFilesFromPicker() {
     const picked = await api.pickVideoFiles();
     if (picked.canceled || !picked.filePaths.length) return;
     const added = await Sources.addFiles(picked.filePaths);
     updateShell();
-    renderSources();
     if (added.length && !activeSourceId) loadSource(added[0].id);
+    else renderAll();
   }
 
-  // --- react to sources being added elsewhere -----------------
+  // --- one place to redraw everything ------------------
+  function renderAll() {
+    updateShell();
+    renderSources();
+    renderTimeline();
+    renderOutput();
+  }
+
+  // --- events ------------------------------------------
   window.addEventListener('source:added', (e) => {
     const source = P.sourceById(Store.project, e.detail.sourceId);
     if (source) loadSource(source.id);
@@ -174,9 +540,7 @@
 
   Store.subscribe(() => {
     if (window.Router.current !== 'trim') return;
-    updateShell();
-    renderSources();
-    // if the active source's preview just became ready, swap it in
+    renderAll();
     const source = P.sourceById(Store.project, activeSourceId);
     if (source && video.hidden) {
       const url = Sources.mediaUrlFor(source);
@@ -184,19 +548,18 @@
     }
   });
 
-  // --- buttons --------------------------------------------
+  // --- buttons ----------------------------------------
   $('btn-rip-another-2').addEventListener('click', () => window.Router.go('rip'));
   $('btn-add-files').addEventListener('click', addFilesFromPicker);
   $('btn-empty-add').addEventListener('click', addFilesFromPicker);
   $('btn-empty-rip').addEventListener('click', () => window.Router.go('rip'));
   $('btn-continue-export').addEventListener('click', () => window.Router.go('export'));
 
-  // --- register --------------------------------------------
+  // --- register --------------------------------------
   window.Router.register('trim', {
-    canEnter: () => true, // always reachable; shows an "add media" prompt when empty
+    canEnter: () => true,
     onShow: () => {
-      updateShell();
-      renderSources();
+      renderAll();
       if (!activeSourceId && Store.project?.sources.length) {
         loadSource(Store.project.sources[0].id);
       }

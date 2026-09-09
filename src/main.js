@@ -10,14 +10,14 @@
 // The renderer is sandboxed and can't run subprocesses or touch the
 // filesystem directly — it has to ask us, here, via ipcMain handlers.
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } =
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol } =
   require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
-const { pathToFileURL } = require('node:url');
+const { Readable } = require('node:stream');
 
 const makemkv = require('./makemkv');
 const ffmpeg = require('./ffmpeg');
@@ -48,6 +48,14 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const MIME = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
+};
+
 function registerMediaProtocol() {
   protocol.handle('media', async (request) => {
     const url = new URL(request.url);
@@ -66,9 +74,44 @@ function registerMediaProtocol() {
     if (!filePath || !fs.existsSync(filePath)) {
       return new Response('not found', { status: 404 });
     }
-    // net.fetch of a file: URL gives us range-request support for seeking.
-    return net.fetch(pathToFileURL(filePath).toString(), {
-      headers: request.headers,
+
+    // Serve byte ranges ourselves. Without this the <video> element can
+    // load the file but can't SEEK — v.seekable stays [0,0].
+    const stat = await fsp.stat(filePath);
+    const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+    const rangeHeader = request.headers.get('range');
+
+    const toWeb = (stream) => Readable.toWeb(stream);
+
+    if (rangeHeader) {
+      const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+      let start = match && match[1] ? parseInt(match[1], 10) : 0;
+      let end = match && match[2] ? parseInt(match[2], 10) : stat.size - 1;
+      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${stat.size}` },
+        });
+      }
+      end = Math.min(end, stat.size - 1);
+      return new Response(toWeb(fs.createReadStream(filePath, { start, end })), {
+        status: 206,
+        headers: {
+          'Content-Type': type,
+          'Content-Length': String(end - start + 1),
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+        },
+      });
+    }
+
+    return new Response(toWeb(fs.createReadStream(filePath)), {
+      status: 200,
+      headers: {
+        'Content-Type': type,
+        'Content-Length': String(stat.size),
+        'Accept-Ranges': 'bytes',
+      },
     });
   });
 }
