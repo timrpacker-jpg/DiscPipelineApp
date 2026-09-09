@@ -157,6 +157,29 @@
   }
 
   /**
+   * Remove a source and every clip that came from it. Returns the id of a
+   * sensible next clip selection, or null if the project is now empty.
+   * A source always has >= 1 clip, so "remove the last clip of a source"
+   * routes here.
+   */
+  function removeSource(project, sourceId) {
+    const ordered = orderedClips(project);
+    const firstIdx = ordered.findIndex((c) => c.sourceId === sourceId);
+
+    project.sources = project.sources.filter((s) => s.id !== sourceId);
+    project.clips = project.clips.filter((c) => c.sourceId !== sourceId);
+    normalizeOrder(project);
+
+    const remaining = orderedClips(project);
+    if (!remaining.length) return null;
+    const at = firstIdx === -1 ? 0 : Math.min(firstIdx, remaining.length - 1);
+    return remaining[at].id;
+  }
+
+  const clipsForSourceCount = (project, sourceId) =>
+    project.clips.filter((c) => c.sourceId === sourceId).length;
+
+  /**
    * Move a clip's start or end handle to `seconds`, clamped so it stays
    * inside its source and doesn't cross the source's other clips or
    * collapse below MIN_CLIP_SECONDS.
@@ -210,6 +233,8 @@
     normalizeOrder,
     splitClip,
     deleteClip,
+    removeSource,
+    clipsForSourceCount,
     moveHandle,
     MIN_CLIP_SECONDS,
   };

@@ -457,6 +457,28 @@ body {
   color: var(--text-faint);
   margin-top: 2px;
 }
+.source-del {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.12s;
+}
+.source-card:hover .source-del {
+  opacity: 1;
+}
+.source-del:hover {
+  background: rgba(255, 59, 48, 0.12);
+  color: #ff3b30;
+}
 .add-source-btn {
   background: transparent;
   border: 1.5px dashed var(--text-faint);
@@ -836,6 +858,24 @@ body {
 .chip-text {
   display: flex;
   flex-direction: column;
+  flex: 1;
+}
+.chip-del {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.chip-del:hover {
+  background: rgba(255, 59, 48, 0.12);
+  color: #ff3b30;
 }
 .chip-name {
   font-size: 12.5px;

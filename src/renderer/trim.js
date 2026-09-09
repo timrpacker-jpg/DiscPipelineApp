@@ -130,7 +130,7 @@
       const clips = P.clipsForSource(project, source.id);
       const selectedHere = clips.some((c) => c.id === project.selectedClipId);
 
-      const card = document.createElement('button');
+      const card = document.createElement('div');
       card.className = 'source-card';
       card.classList.toggle('active', selectedHere || source.id === activeSourceId);
 
@@ -139,9 +139,7 @@
       else if (source.proxyError) status = 'Preview failed';
       else if (source.proxyPath || source.playableInChromium) {
         const kept = clips.reduce((s, c) => s + P.clipDuration(c), 0);
-        status = clips.length
-          ? `${timecode(kept)} kept`
-          : 'nothing kept';
+        status = clips.length ? `${timecode(kept)} kept` : 'nothing kept';
       } else if (Sources.isProxying(source.id)) status = 'Preparing…';
       else status = 'Queued';
 
@@ -150,7 +148,10 @@
         <div class="source-info">
           <div class="source-name">${escapeHtml(source.name)}</div>
           <div class="source-meta">${status}</div>
-        </div>`;
+        </div>
+        <button class="source-del" title="Remove this source" aria-label="Remove source">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>`;
       card.addEventListener('click', () => {
         if (source.id === activeSourceId) {
           const first = P.clipsForSource(project, source.id)[0];
@@ -158,6 +159,10 @@
         } else {
           loadSource(source.id);
         }
+      });
+      card.querySelector('.source-del').addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeSource(source.id);
       });
       list.appendChild(card);
     }
@@ -411,13 +416,45 @@
     }
   });
 
-  $('tool-delete').addEventListener('click', () => {
-    const clip = selectedClip();
+  // Remove a clip. A source always keeps >= 1 clip, so binning a source's
+  // last clip removes the whole source instead.
+  function removeClip(clipId) {
+    if (!clipId) return;
+    const clip = P.clipById(Store.project, clipId);
     if (!clip) return;
-    const nextId = P.deleteClip(Store.project, clip.id);
-    Store.project.selectedClipId = nextId;
+
+    if (P.clipsForSourceCount(Store.project, clip.sourceId) <= 1) {
+      removeSource(clip.sourceId);
+      return;
+    }
+
+    const wasSelected = Store.project.selectedClipId === clipId;
+    const nextId = P.deleteClip(Store.project, clipId);
+    if (wasSelected) Store.project.selectedClipId = nextId;
     Store.touch();
-  });
+  }
+
+  // Remove a source and all its clips. Loads a neighbouring source into
+  // the preview, or drops to the empty state if nothing's left.
+  function removeSource(sourceId) {
+    const nextClipId = P.removeSource(Store.project, sourceId);
+
+    if (activeSourceId === sourceId) activeSourceId = null;
+    Store.project.selectedClipId = nextClipId;
+
+    if (nextClipId) {
+      const nextClip = P.clipById(Store.project, nextClipId);
+      loadSource(nextClip.sourceId, { keepSelection: true });
+    } else {
+      activeSourceId = null;
+      video.removeAttribute('src');
+      video.load();
+    }
+    updateShell();
+    Store.touch();
+  }
+
+  $('tool-delete').addEventListener('click', () => removeClip(selectedClip()?.id));
 
   // --- rendering: output track ---------------------------
   function renderOutput() {
@@ -432,7 +469,7 @@
       const full =
         Math.abs(P.clipDuration(clip) - (source?.durationSeconds ?? 0)) < 0.5;
 
-      const chip = document.createElement('button');
+      const chip = document.createElement('div');
       chip.className = 'chip';
       chip.classList.toggle('selected', clip.id === project.selectedClipId);
       chip.innerHTML = `
@@ -440,8 +477,15 @@
         <span class="chip-text">
           <span class="chip-name">${escapeHtml(source?.name ?? '—')}</span>
           <span class="chip-dur">${timecode(P.clipDuration(clip))} ${full ? '(full)' : '(trimmed)'}</span>
-        </span>`;
+        </span>
+        <button class="chip-del" title="Remove this from the output" aria-label="Remove clip">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+        </button>`;
       chip.addEventListener('click', () => selectClip(clip.id));
+      chip.querySelector('.chip-del').addEventListener('click', (e) => {
+        e.stopPropagation(); // don't also select the chip
+        removeClip(clip.id);
+      });
       track.appendChild(chip);
 
       if (i < ordered.length - 1) {
