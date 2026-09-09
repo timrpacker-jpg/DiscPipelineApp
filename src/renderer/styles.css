@@ -693,15 +693,13 @@ body {
   top: 0;
   height: 100%;
 }
-.seg.kept {
-  background: var(--accent);
-  opacity: 0.32;
-}
+/* the selected clip — the only band drawn solid */
 .seg.kept.selected {
-  opacity: 1;
+  background: var(--accent);
   z-index: 2;
 }
-.seg.discarded {
+/* everything else in the source: trimmed-off head/tail, sibling clips */
+.seg.context {
   background: repeating-linear-gradient(
     45deg,
     #e5e5e7,

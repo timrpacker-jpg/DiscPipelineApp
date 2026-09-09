@@ -170,9 +170,15 @@
 
   // --- rendering: timeline --------------------------------
   //
-  // renderTimeline() does a full rebuild — only on structural changes
-  // (clips added/removed/resized, selection). updatePlayhead() just nudges
-  // the playhead element and runs every frame during playback/scrub.
+  // Per-clip view (like an NLE source monitor): the strip shows ONLY the
+  // selected clip — solid, with red handles — sitting in its real position
+  // within the source's full duration. Everything else in that source
+  // (trimmed-off head/tail, and any sibling clips from a Split) is drawn
+  // as hatched "not part of this clip" context. Siblings are not shown as
+  // their own bands — they live in the output track.
+  //
+  // renderTimeline() does a full rebuild, only on structural changes.
+  // updatePlayhead() just nudges the playhead and runs every frame.
 
   let playheadEl = null;
 
@@ -181,44 +187,38 @@
     timelineEl.innerHTML = '';
     playheadEl = null;
     const dur = sourceDuration();
+    const clip = selectedClip();
     if (!project || !activeSourceId || !dur) return;
 
-    const clips = P.clipsForSource(project, activeSourceId);
     const pctOf = (s) => `${(s / dur) * 100}%`;
 
-    let cursor = 0;
-    for (const clip of clips) {
-      if (clip.startSeconds > cursor) addSeg('discarded', cursor, clip.startSeconds, null);
-      addSeg(
-        'kept' + (clip.id === project.selectedClipId ? ' selected' : ''),
-        clip.startSeconds,
-        clip.endSeconds,
-        clip,
-      );
-      cursor = clip.endSeconds;
+    if (clip) {
+      if (clip.startSeconds > 0) addSeg('context', 0, clip.startSeconds);
+      addSeg('kept selected', clip.startSeconds, clip.endSeconds, clip);
+      if (clip.endSeconds < dur) addSeg('context', clip.endSeconds, dur);
+    } else {
+      // source with no clips left (everything deleted)
+      addSeg('context', 0, dur);
     }
-    if (cursor < dur) addSeg('discarded', cursor, dur, null);
 
     playheadEl = document.createElement('div');
     playheadEl.className = 'playhead';
     timelineEl.appendChild(playheadEl);
     updatePlayhead();
-    positionNudgePopover(); // handle positions may have shifted
+    positionNudgePopover();
 
-    function addSeg(cls, from, to, clip) {
+    function addSeg(cls, from, to, clipForHandles) {
       const seg = document.createElement('div');
       seg.className = `seg ${cls}`;
       seg.style.left = pctOf(from);
       seg.style.width = pctOf(to - from);
-      if (clip) {
-        seg.dataset.clipId = clip.id;
-        if (cls.includes('selected')) {
-          for (const edge of ['start', 'end']) {
-            const h = document.createElement('div');
-            h.className = `trim-handle ${edge === 'start' ? 'left' : 'right'}`;
-            h.dataset.edge = edge;
-            seg.appendChild(h);
-          }
+      if (clipForHandles) {
+        seg.dataset.clipId = clipForHandles.id;
+        for (const edge of ['start', 'end']) {
+          const h = document.createElement('div');
+          h.className = `trim-handle ${edge === 'start' ? 'left' : 'right'}`;
+          h.dataset.edge = edge;
+          seg.appendChild(h);
         }
       }
       timelineEl.appendChild(seg);
@@ -388,9 +388,7 @@
       return;
     }
 
-    // anywhere else on the strip: select the clip under the pointer (if
-    // any) and scrub the playhead
-    if (seg) selectClip(seg.dataset.clipId);
+    // anywhere else on the strip: scrub the playhead
     setNudgeTarget({ kind: 'playhead' });
     scrubbing = true;
     seekTo(pointerSeconds(e.clientX));
