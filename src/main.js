@@ -36,6 +36,20 @@ const activeProxies = new Map(); // sourceId -> in-flight makeProxy() promise
 const mediaFiles = new Map();
 
 const proxyDir = () => path.join(app.getPath('userData'), 'proxies');
+const exportTmpRoot = () => path.join(app.getPath('userData'), 'export-tmp');
+
+// Preview proxies and export scratch files are disposable — this is a
+// quick, no-save app. Wipe them on the way out (best effort; a file still
+// open by the OS just stays until next launch).
+function wipeScratch() {
+  for (const dir of [proxyDir(), exportTmpRoot()]) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* held open — leave it */
+    }
+  }
+}
 
 // The renderer plays video via:
 //   media://proxy/<file>   a generated preview proxy (proxyDir only)
@@ -331,14 +345,10 @@ ipcMain.handle('proxy:generate', async (event, { sourceId, srcPath, durationSeco
   try {
     await fsp.mkdir(proxyDir(), { recursive: true });
 
-    // Deterministic name keyed by the source path + size, so a re-entry
-    // to Trim reuses the proxy instead of rebuilding it.
-    const stat = await fsp.stat(srcPath);
-    const key = crypto
-      .createHash('sha1')
-      .update(`${srcPath}:${stat.size}`)
-      .digest('hex')
-      .slice(0, 16);
+    // Deterministic name keyed by the source path, so re-adding the same
+    // file reuses its proxy instead of rebuilding it. (Keyed on path only
+    // — a size that shifts mid-write must not spawn a second proxy.)
+    const key = crypto.createHash('sha1').update(srcPath).digest('hex').slice(0, 16);
     const destPath = path.join(proxyDir(), `${key}.mp4`);
 
     if (fs.existsSync(destPath)) {
@@ -474,3 +484,6 @@ app.on('before-quit', () => {
   activeExport?.cancel?.();
   for (const job of activeProxies.values()) job.cancel?.();
 });
+
+// After everything's torn down, clear the disposable files.
+app.on('will-quit', wipeScratch);

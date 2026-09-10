@@ -84,6 +84,7 @@
     } else {
       showPrep();
       Sources.ensureProxy(source);
+      Sources.prioritiseProxy(source.id); // user's looking at this one
     }
     renderAll();
   }
@@ -401,16 +402,37 @@
     }
     const clip = P.clipById(Store.project, nudgeTarget.clipId);
     if (!clip) return;
-    const from = nudgeTarget.edge === 'start' ? clip.startSeconds : clip.endSeconds;
+    const edgeVal = (c) =>
+      nudgeTarget.edge === 'start' ? c.startSeconds : c.endSeconds;
+    const from = edgeVal(clip);
     P.moveHandle(Store.project, nudgeTarget.clipId, nudgeTarget.edge, from + delta);
     const moved = P.clipById(Store.project, nudgeTarget.clipId);
+
+    if (Math.abs(edgeVal(moved) - from) < 1e-6) {
+      flashHandle(nudgeTarget.edge); // clamped — nothing happened, show why
+      return;
+    }
+
     trimming = true; // don't let the resulting seek drag the playhead
-    previewFrame(nudgeTarget.edge === 'start' ? moved.startSeconds : moved.endSeconds);
+    previewFrame(edgeVal(moved));
     setTimeout(() => {
       trimming = false;
     }, 100);
     Store.touch();
     positionNudgePopover();
+  }
+
+  // Brief pulse when a handle can't move any further (against a sibling
+  // clip or the source's edge).
+  function flashHandle(edge) {
+    const el = timelineEl.querySelector(
+      `.trim-handle.${edge === 'start' ? 'left' : 'right'}`,
+    );
+    if (!el) return;
+    el.classList.remove('blocked');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('blocked');
+    setTimeout(() => el.classList.remove('blocked'), 400);
   }
 
   nudgePopover.addEventListener('click', (e) => {
@@ -833,6 +855,8 @@
     renderSources();
     renderTimeline();
     renderOutput();
+    const active = P.sourceById(Store.project, activeSourceId);
+    if (active) $('scrub-title').textContent = active.name;
   }
 
   // Click a chip in the output track to jump the playhead to that point in

@@ -242,12 +242,16 @@ function parseRobotOutput(raw) {
 }
 
 // "THE_SUPER_MARIO_GALAXY_MOVIE" -> "The Super Mario Galaxy Movie"
+// "THE_MATRIX" -> "The Matrix". "THEWRONGMAN#8833" -> "Thewrongman"
+// (can't split run-together words, but at least drop the disc-ID junk).
 function prettifyLabel(label) {
-  return label
+  return String(label)
+    .replace(/#\d+$/, '') // "#8833" disc-id junk (a bare "_1979" might be a year — leave it)
     .replace(/[._]+/g, ' ')
     .trim()
     .toLowerCase()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
 }
 
 // "1:34:05" -> 5645
@@ -412,6 +416,13 @@ function ripTitles({
     let buffer = '';
     let task = '';
     let lastMessage = '';
+    // MakeMKV runs an analyze/decrypt pass (its own progress scale) before
+    // it starts writing the MKV. The write is ~all the wall-clock time, so
+    // we hold the bar as "preparing" until saving begins, then track the
+    // save 0->100 (clamped monotonic — its `total` value spans every title
+    // of a multi-title rip, but don't trust it to never blip backwards).
+    let phase = 'prep';
+    let maxPct = 0;
 
     const handleLine = (line) => {
       const colon = line.indexOf(':');
@@ -421,19 +432,18 @@ function ripTitles({
 
       if (tag === 'PRGC') {
         task = f[2] ?? '';
+        if (/sav/i.test(task)) phase = 'saving';
       } else if (tag === 'PRGV') {
-        const current = Number(f[0]) || 0;
         const total = Number(f[1]) || 0;
         const max = Number(f[2]) || 65536;
-        onProgress?.({
-          percent: Math.min(100, Math.round((total / max) * 100)),
-          currentPercent: Math.min(100, Math.round((current / max) * 100)),
-          task,
-          message: lastMessage,
-        });
+        if (phase === 'saving') {
+          maxPct = Math.max(maxPct, Math.min(100, Math.round((total / max) * 100)));
+        }
+        onProgress?.({ phase, percent: maxPct, task, message: lastMessage });
       } else if (tag === 'MSG') {
         lastMessage = f[3] ?? '';
-        onProgress?.({ task, message: lastMessage });
+        if (/saving .*to .*mkv/i.test(lastMessage)) phase = 'saving';
+        onProgress?.({ phase, percent: maxPct, task, message: lastMessage });
       }
     };
 

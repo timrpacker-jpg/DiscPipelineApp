@@ -795,6 +795,19 @@ body {
   border-bottom: 4px solid #ff3b30;
   border-radius: 0 4px 4px 0;
 }
+/* pulse when a nudge can't move the handle any further */
+.trim-handle.blocked {
+  animation: handle-blocked 0.4s ease;
+}
+@keyframes handle-blocked {
+  0%,
+  100% {
+    filter: none;
+  }
+  40% {
+    filter: brightness(2.2) drop-shadow(0 0 4px #ff3b30);
+  }
+}
 
 /* green playhead — thicker than a hairline. Non-interactive: the whole
    timeline handles scrubbing, so the playhead never blocks a handle. */

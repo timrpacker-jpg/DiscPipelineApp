@@ -135,10 +135,10 @@
     return q === 'high' ? 1.4 : q === 'medium' ? 0.7 : 0.5;
   }
 
-  // Lossless = the real proportion of each source's file. Re-encode tiers
-  // are estimated as a fraction of that (so they're always < lossless and
-  // ordered sensibly) — rough, hence the "~" in the UI.
-  const REENCODE_FRACTION = { high: 0.45, medium: 0.22, small: 0.08 };
+  // Rough target bitrates (H.264), in bytes/sec, for 720p. Scaled by
+  // pixel count for other resolutions. Hence the "~" in the UI.
+  const REENCODE_BPS_720P = { high: 500_000, medium: 250_000, small: 90_000 };
+  const PIXELS_720P = 1280 * 720;
 
   function losslessBytes(clips) {
     const bySource = new Map(Store.project.sources.map((s) => [s.id, s]));
@@ -150,9 +150,19 @@
   }
 
   function estimateBytes(quality, clips) {
-    const base = losslessBytes(clips);
-    if (quality === 'lossless') return base;
-    return base * (REENCODE_FRACTION[quality] ?? 0.22);
+    if (quality === 'lossless') return losslessBytes(clips);
+
+    const bySource = new Map(Store.project.sources.map((s) => [s.id, s]));
+    const bps720 = REENCODE_BPS_720P[quality] ?? REENCODE_BPS_720P.medium;
+    let bytes = 0;
+    for (const c of clips) {
+      const s = bySource.get(c.sourceId);
+      const px = (s?.video?.width ?? 1280) * (s?.video?.height ?? 720);
+      const scale = quality === 'small' ? 1 : px / PIXELS_720P; // Small downscales anyway
+      bytes += bps720 * Math.max(0.15, scale) * (c.endSeconds - c.startSeconds);
+    }
+    // never estimate above lossless
+    return Math.min(bytes, losslessBytes(clips) * 0.95);
   }
 
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

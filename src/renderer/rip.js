@@ -145,11 +145,18 @@
   let ripResult = null; // { files, destDir } from the last successful rip
 
   api.onRipProgress((p) => {
-    if (typeof p.percent === 'number') {
+    const saving = p.phase === 'saving';
+    // Bar only appears once the actual write starts (the analyze/decrypt
+    // pass has its own scale and would make the bar jump backwards).
+    $('rip-progress').hidden = !saving;
+    $('rip-percent').hidden = !saving;
+    if (saving) {
       $('rip-bar').style.width = `${p.percent}%`;
       $('rip-percent').textContent = `${p.percent}%`;
+      $('rip-task').textContent = 'Saving the video…';
+    } else {
+      $('rip-task').textContent = p.task || 'Preparing to rip…';
     }
-    if (p.task) $('rip-task').textContent = p.task;
   });
 
   api.onRipError((e) => {
@@ -162,7 +169,9 @@
 
     showState('ripping');
     $('rip-title').textContent = `Ripping ${lastScan.disc?.name ?? 'disc'}`;
-    $('rip-task').textContent = 'Starting up';
+    $('rip-task').textContent = 'Preparing to rip…';
+    $('rip-progress').hidden = true;
+    $('rip-percent').hidden = true;
     $('rip-bar').style.width = '0%';
     $('rip-percent').textContent = '0%';
 
@@ -190,34 +199,58 @@
     showState('ripped');
   }
 
-  // --- Rip -> Trim: turn the ripped file(s) into project sources ---
+  // --- Rip -> Trim: every ripped file becomes a source -------------
+  // MakeMKV names its outputs after the titles it kept; match each ripped
+  // file back to its scanned title (by that name) to recover duration /
+  // codec / size. The main feature keeps the disc name; extras are
+  // "<disc> — Extra 1", "— Extra 2", ... (rename to taste in Trim).
+  function scanVideo(title) {
+    if (!title?.video) return null;
+    const [w, h] = String(title.video.resolution ?? '').split('x');
+    return {
+      codec: title.video.codec,
+      width: Number(w) || null,
+      height: Number(h) || null,
+      fps: title.video.fps ?? null,
+    };
+  }
+
   function continueToTrim() {
-    // For now: the single main-feature file becomes one source. (Extras
-    // and multi-file handling come with the fuller Trim UI.)
-    const feature = lastScan?.mainFeature;
-    const source = window.Sources.addDiscRip({
-      name: lastScan?.disc?.name ?? 'Disc',
-      filePath: ripResult.files[0],
-      durationSeconds: feature?.durationSeconds ?? null,
-      fps: feature?.video?.fps ?? null,
-      video: feature?.video
-        ? {
-            codec: feature.video.codec,
-            width: Number(String(feature.video.resolution ?? '').split('x')[0]) || null,
-            height: Number(String(feature.video.resolution ?? '').split('x')[1]) || null,
-            fps: feature.video.fps ?? null,
-          }
-        : null,
-      sizeBytes: feature?.sizeBytes ?? null,
-      disc: {
-        volumeLabel: lastScan?.disc?.volumeLabel ?? null,
-        titleId: feature?.id ?? null,
-      },
+    const discName = lastScan?.disc?.name ?? 'Disc';
+    const byOutputName = new Map(
+      (lastScan?.titles ?? []).map((t) => [t.outputFileName, t]),
+    );
+    const mainId = lastScan?.mainFeature?.id;
+
+    const rows = ripResult.files.map((filePath, i) => {
+      const base = filePath.split(/[\\/]/).pop();
+      const title = byOutputName.get(base) ?? null;
+      return { filePath, title, isMain: title ? title.id === mainId : i === 0 };
     });
+    if (!rows.some((r) => r.isMain) && rows[0]) rows[0].isMain = true;
+
+    let extraN = 0;
+    let firstSourceId = null;
+    for (const row of rows) {
+      const t = row.title;
+      const source = window.Sources.addDiscRip({
+        name: row.isMain ? discName : `${discName} — Extra ${++extraN}`,
+        filePath: row.filePath,
+        durationSeconds: t?.durationSeconds ?? null,
+        fps: t?.video?.fps ?? null,
+        video: scanVideo(t),
+        sizeBytes: t?.sizeBytes ?? null,
+        disc: {
+          volumeLabel: lastScan?.disc?.volumeLabel ?? null,
+          titleId: t?.id ?? null,
+        },
+      });
+      if (row.isMain || !firstSourceId) firstSourceId = source.id;
+    }
 
     window.Router.go('trim');
     window.dispatchEvent(
-      new CustomEvent('source:added', { detail: { sourceId: source.id } }),
+      new CustomEvent('source:added', { detail: { sourceId: firstSourceId } }),
     );
   }
 

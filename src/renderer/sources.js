@@ -79,11 +79,43 @@
     return source;
   }
 
+  // One proxy transcode at a time — several disc titles ripped at once
+  // would otherwise fight over the CPU. The source being previewed jumps
+  // the queue (see prioritiseProxy).
+  let proxyChain = Promise.resolve();
+  const proxyQueue = []; // sourceIds waiting
+
   // Build the preview proxy for a source if it doesn't have one yet.
-  async function ensureProxy(source) {
-    if (source.proxyPath || source.playableInChromium || proxying.has(source.id)) {
+  function ensureProxy(source) {
+    if (
+      source.proxyPath ||
+      source.playableInChromium ||
+      proxying.has(source.id) ||
+      proxyQueue.includes(source.id)
+    ) {
       return;
     }
+    proxyQueue.push(source.id);
+    Store.touch();
+    proxyChain = proxyChain.then(() => runNextProxy());
+  }
+
+  // Move a source to the front of the proxy queue (called when the user
+  // selects a source whose preview isn't ready yet).
+  function prioritiseProxy(sourceId) {
+    const i = proxyQueue.indexOf(sourceId);
+    if (i > 0) {
+      proxyQueue.splice(i, 1);
+      proxyQueue.unshift(sourceId);
+    }
+  }
+
+  async function runNextProxy() {
+    const sourceId = proxyQueue.shift();
+    if (!sourceId) return;
+    const source = window.Project.sourceById(Store.project, sourceId);
+    if (!source || source.proxyPath) return;
+
     proxying.add(source.id);
     Store.touch();
 
@@ -122,7 +154,8 @@
     return null;
   }
 
-  const isProxying = (sourceId) => proxying.has(sourceId);
+  const isProxying = (sourceId) =>
+    proxying.has(sourceId) || proxyQueue.includes(sourceId);
 
   const baseName = (p) =>
     p
@@ -134,6 +167,7 @@
     addFiles,
     addDiscRip,
     ensureProxy,
+    prioritiseProxy,
     mediaUrlFor,
     isProxying,
   };
