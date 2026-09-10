@@ -211,6 +211,15 @@
   const clipsForSourceCount = (project, sourceId) =>
     project.clips.filter((c) => c.sourceId === sourceId).length;
 
+  /** Rename a source. Its clips and output chips read from source.name,
+      so they all update. A blank name is ignored. */
+  function renameSource(project, sourceId, name) {
+    const source = sourceById(project, sourceId);
+    const clean = String(name ?? '').trim();
+    if (source && clean) source.name = clean;
+    return source;
+  }
+
   /**
    * Move a clip's start or end handle to `seconds`, clamped so it stays
    * inside its source and doesn't cross the source's other clips or
@@ -266,6 +275,7 @@
     splitClip,
     deleteClip,
     removeSource,
+    renameSource,
     clipsForSourceCount,
     moveHandle,
     sequenceStartOf,

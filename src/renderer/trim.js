@@ -151,16 +151,22 @@
       } else if (Sources.isProxying(source.id)) status = 'Preparing…';
       else status = 'Queued';
 
+      const editing = source.id === renamingSourceId;
+      const nameHtml = editing
+        ? `<input class="source-name-input" value="${escapeHtml(source.name)}" spellcheck="false" />`
+        : `<div class="source-name">${escapeHtml(source.name)}</div>`;
+
       card.innerHTML = `
         <div class="source-thumb"></div>
         <div class="source-info">
-          <div class="source-name">${escapeHtml(source.name)}</div>
+          ${nameHtml}
           <div class="source-meta">${status}</div>
         </div>
         <button class="source-del" title="Remove this source" aria-label="Remove source">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>`;
       card.addEventListener('click', () => {
+        if (editing) return;
         if (source.id === activeSourceId) {
           const first = P.clipsForSource(project, source.id)[0];
           if (first) selectClip(first.id);
@@ -172,7 +178,101 @@
         e.stopPropagation();
         removeSource(source.id);
       });
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: 'Rename', run: () => startRename(source.id) },
+          { label: 'Remove source', run: () => removeSource(source.id) },
+        ]);
+      });
+
       list.appendChild(card);
+
+      if (editing) {
+        const input = card.querySelector('.source-name-input');
+        wireRenameInput(input, source.id);
+        // focus after this render settles
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+      }
+    }
+  }
+
+  // --- renaming a source ------------------------------------
+  let renamingSourceId = null;
+
+  function startRename(sourceId) {
+    renamingSourceId = sourceId;
+    renderSources();
+  }
+
+  function wireRenameInput(input, sourceId) {
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      renamingSourceId = null;
+      if (save) P.renameSource(Store.project, sourceId, input.value);
+      Store.touch(); // re-renders sidebar + output chips
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // don't trip the timeline's arrow-key nudge
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  // --- lightweight context menu ----------------------------
+  let contextMenuEl = null;
+
+  function showContextMenu(x, y, items) {
+    dismissContextMenu();
+    const menu = document.createElement('div');
+    menu.className = 'context-menu';
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        dismissContextMenu();
+        item.run();
+      });
+      menu.appendChild(btn);
+    }
+    document.body.appendChild(menu);
+    contextMenuEl = menu;
+
+    // keep it on screen
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
+
+    setTimeout(() => {
+      window.addEventListener('mousedown', onMenuOutsideClick);
+      window.addEventListener('keydown', onMenuKey);
+    }, 0);
+  }
+
+  function onMenuOutsideClick(e) {
+    if (contextMenuEl && !contextMenuEl.contains(e.target)) dismissContextMenu();
+  }
+  function onMenuKey(e) {
+    if (e.key === 'Escape') dismissContextMenu();
+  }
+  function dismissContextMenu() {
+    if (contextMenuEl) {
+      contextMenuEl.remove();
+      contextMenuEl = null;
+      window.removeEventListener('mousedown', onMenuOutsideClick);
+      window.removeEventListener('keydown', onMenuKey);
     }
   }
 
