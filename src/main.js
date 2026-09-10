@@ -10,7 +10,7 @@
 // The renderer is sandboxed and can't run subprocesses or touch the
 // filesystem directly — it has to ask us, here, via ipcMain handlers.
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol } =
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen } =
   require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -116,10 +116,28 @@ function registerMediaProtocol() {
   });
 }
 
+const DEFAULT_WINDOW = { width: 1200, height: 820 };
+
+// Is a saved window rectangle still usable — i.e. does a meaningful chunk
+// of it land on a display that's currently connected? (Guards against a
+// monitor being unplugged since last run.)
+function boundsAreOnScreen(b) {
+  if (!b || typeof b.x !== 'number') return false;
+  return screen.getAllDisplays().some((d) => {
+    const wa = d.workArea;
+    const overlapX = Math.min(b.x + b.width, wa.x + wa.width) - Math.max(b.x, wa.x);
+    const overlapY = Math.min(b.y + b.height, wa.y + wa.height) - Math.max(b.y, wa.y);
+    return overlapX > 120 && overlapY > 80; // enough to grab the title bar
+  });
+}
+
 function createWindow() {
+  const saved = settings.load().windowBounds;
+  const useSaved = boundsAreOnScreen(saved);
+
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 820,
+    ...DEFAULT_WINDOW,
+    ...(useSaved ? saved : {}),
     minWidth: 940,
     minHeight: 640,
     backgroundColor: '#f5f5f7',
@@ -133,6 +151,25 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => mainWindow.show());
+
+  // Remember where the user leaves it. Debounced on move/resize so a crash
+  // doesn't lose the position, and again on close.
+  let saveTimer = null;
+  const rememberBounds = () => {
+    if (!mainWindow || mainWindow.isMinimized() || mainWindow.isMaximized()) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      settings.saveSync({ windowBounds: mainWindow.getBounds() });
+    }, 400);
+  };
+  mainWindow.on('move', rememberBounds);
+  mainWindow.on('resize', rememberBounds);
+  mainWindow.on('close', () => {
+    if (mainWindow && !mainWindow.isMinimized() && !mainWindow.isMaximized()) {
+      settings.saveSync({ windowBounds: mainWindow.getBounds() });
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

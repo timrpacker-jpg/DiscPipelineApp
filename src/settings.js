@@ -71,6 +71,20 @@ async function save(patch) {
   return cache;
 }
 
+// Synchronous variant, for the window-close path where the app may exit
+// before an async write finishes.
+function saveSync(patch) {
+  const { settingsFile: file } = paths();
+  cache = { ...load(), ...patch };
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cache, null, 2), 'utf8');
+  } catch {
+    /* best effort — losing a window position isn't worth crashing over */
+  }
+  return cache;
+}
+
 /**
  * Free space in bytes on the volume containing `dir`, walking up to the
  * nearest existing ancestor (the working dir may not exist yet).
@@ -156,6 +170,7 @@ async function checkSpace(dir, neededBytes) {
 module.exports = {
   load,
   save,
+  saveSync,
   defaults,
   freeSpaceFor,
   checkSpace,
