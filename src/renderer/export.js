@@ -17,7 +17,7 @@
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
 
-  const choice = { format: 'mkv', quality: 'lossless' };
+  const choice = { format: 'mkv', quality: 'high' };
   let exportDir = null;
   let freeBytes = null;
 
@@ -80,12 +80,14 @@
     $('export-sub').innerHTML = names.map((n) => `<b>${escapeHtml(n)}</b>`).join(', ');
 
     // format buttons — lossless forces MKV
+    const losslessLock = choice.quality === 'lossless';
+    $('format-note').hidden = !losslessLock;
     for (const btn of $('format-toggle').children) {
       const isMkv = btn.dataset.format === 'mkv';
-      btn.disabled = choice.quality === 'lossless' && !isMkv;
+      btn.disabled = losslessLock && !isMkv;
       btn.classList.toggle(
         'selected',
-        choice.quality === 'lossless' ? isMkv : btn.dataset.format === choice.format,
+        losslessLock ? isMkv : btn.dataset.format === choice.format,
       );
     }
 

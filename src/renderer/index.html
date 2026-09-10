@@ -299,16 +299,20 @@
             <div class="card-sub" id="export-sub">—</div>
 
             <div class="section-label">FORMAT</div>
+            <div class="format-note" id="format-note" hidden>
+              Full Lossless keeps the original video untouched, and only MKV can
+              hold every disc format. Choose another quality to save as MP4 or MOV.
+            </div>
             <div class="format-toggle" id="format-toggle">
+              <button class="format-opt selected" data-format="mkv">MKV</button>
               <button class="format-opt" data-format="mp4">MP4</button>
               <button class="format-opt" data-format="mov">MOV</button>
-              <button class="format-opt selected" data-format="mkv">MKV</button>
             </div>
 
             <div class="section-label">QUALITY</div>
             <div class="quality-list" id="quality-list">
-              <button class="quality-row selected" data-quality="lossless">
-                <span class="quality-radio selected"></span>
+              <button class="quality-row" data-quality="lossless">
+                <span class="quality-radio"></span>
                 <span class="quality-text">
                   <span class="quality-name">Full Lossless</span>
                   <span class="quality-desc">
@@ -319,8 +323,8 @@
                 </span>
                 <span class="quality-size" data-size="lossless">—</span>
               </button>
-              <button class="quality-row" data-quality="high">
-                <span class="quality-radio"></span>
+              <button class="quality-row selected" data-quality="high">
+                <span class="quality-radio selected"></span>
                 <span class="quality-text">
                   <span class="quality-name">High</span>
                   <span class="quality-desc">Visually identical, much smaller</span>

@@ -1035,6 +1035,12 @@ body {
   margin-top: 22px;
   margin-bottom: 10px;
 }
+.format-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  margin-bottom: 10px;
+}
 
 /* format segmented control */
 .format-toggle {
