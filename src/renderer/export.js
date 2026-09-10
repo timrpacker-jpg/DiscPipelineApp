@@ -1,8 +1,264 @@
-// Export screen — stub for now. Built out after Trim.
+// Export screen. Reads the project's ordered clips + outputMode, lets the
+// user pick format/quality/destination, and drives the export in the main
+// process (src/exporter.js) with progress.
 
 (function () {
+  const api = window.discPipeline;
+  const { timecode, humanBytes, humanDuration, folderName } = window.Fmt;
+  const P = window.Project;
+  const Store = window.Store;
+
+  const screen = document.querySelector('.screen[data-screen="export"]');
+  const $ = (id) => document.getElementById(id);
+  const sub = (name) => screen.querySelector(`.substate[data-substate="${name}"]`);
+
+  const SUBSTATES = ['setup', 'exporting', 'done', 'error'];
+  function showState(name) {
+    for (const s of SUBSTATES) sub(s).hidden = s !== name;
+  }
+
+  const choice = { format: 'mkv', quality: 'lossless' };
+  let exportDir = null;
+  let freeBytes = null;
+
+  // --- turn the project into export jobs --------------------
+  // One job per output file. Merged -> a single job with every clip.
+  function buildJobs() {
+    const project = Store.project;
+    if (!project) return [];
+    const ordered = P.orderedClips(project);
+    const clipInfo = (clip) => {
+      const source = P.sourceById(project, clip.sourceId);
+      return {
+        name: source?.name ?? 'Clip',
+        srcPath: source?.filePath,
+        sourceId: clip.sourceId,
+        startSeconds: clip.startSeconds,
+        endSeconds: clip.endSeconds,
+      };
+    };
+
+    if (project.outputMode === 'merged') {
+      const clips = ordered.map(clipInfo);
+      return [{ name: clips[0]?.name ?? 'Export', clips }];
+    }
+    return ordered.map((clip) => {
+      const c = clipInfo(clip);
+      return { name: c.name, clips: [c] };
+    });
+  }
+
+  // Lossless can only stream-copy-concat clips whose sources share a codec.
+  function losslessMergeConflict(jobs) {
+    if (choice.quality !== 'lossless' || Store.project?.outputMode !== 'merged') {
+      return null;
+    }
+    const project = Store.project;
+    const codecs = new Set();
+    for (const clip of P.orderedClips(project)) {
+      const s = P.sourceById(project, clip.sourceId);
+      codecs.add(`${s?.video?.codec ?? '?'}@${s?.video?.width ?? '?'}x${s?.video?.height ?? '?'}`);
+    }
+    return codecs.size > 1
+      ? 'These clips are in different formats and can’t be joined without re-encoding. Choose High (or another quality), or switch to One File Per Segment in Trim.'
+      : null;
+  }
+
+  // --- render the setup form -------------------------------
+  function render() {
+    const project = Store.project;
+    if (!project) return;
+    const ordered = P.orderedClips(project);
+    const merged = project.outputMode === 'merged';
+    const jobs = buildJobs();
+
+    // heading + subtitle
+    $('export-heading').textContent = merged
+      ? 'Export 1 File'
+      : `Export ${ordered.length} File${ordered.length === 1 ? '' : 's'}`;
+    const names = [...new Set(jobs.map((j) => j.name))];
+    $('export-sub').innerHTML = names.map((n) => `<b>${escapeHtml(n)}</b>`).join(', ');
+
+    // format buttons — lossless forces MKV
+    for (const btn of $('format-toggle').children) {
+      const isMkv = btn.dataset.format === 'mkv';
+      btn.disabled = choice.quality === 'lossless' && !isMkv;
+      btn.classList.toggle(
+        'selected',
+        choice.quality === 'lossless' ? isMkv : btn.dataset.format === choice.format,
+      );
+    }
+
+    // quality rows + size estimates
+    const clips = project.clips;
+    for (const row of $('quality-list').children) {
+      const q = row.dataset.quality;
+      row.classList.toggle('selected', q === choice.quality);
+      row.querySelector('.quality-radio').classList.toggle('selected', q === choice.quality);
+      const bytes = estimateBytes(q, clips);
+      row.querySelector('.quality-size').textContent =
+        q === 'lossless' ? humanBytes(bytes) : `~${humanBytes(bytes)}`;
+    }
+
+    // destination
+    $('export-dest').textContent = exportDir ? folderName(exportDir) : '—';
+
+    // estimate line + space check
+    const totalSec = clips.reduce((s, c) => s + (c.endSeconds - c.startSeconds), 0);
+    const bytes = estimateBytes(choice.quality, clips);
+    const timeGuess =
+      choice.quality === 'lossless'
+        ? 'a few minutes'
+        : `about ${humanDuration(totalSec * reencodeTimeFactor(choice.quality))}`;
+    $('export-est').textContent = `${cap(timeGuess)} · ${humanBytes(bytes)} total`;
+
+    const conflict = losslessMergeConflict(jobs);
+    const spaceBad =
+      freeBytes != null && freeBytes - bytes < 5 * 1024 ** 3;
+
+    $('banner-export').hidden = !(conflict || spaceBad);
+    if (conflict) $('banner-export-text').textContent = conflict;
+    else if (spaceBad) {
+      $('banner-export-text').innerHTML =
+        `<b>Not enough room in ${escapeHtml(folderName(exportDir))}.</b> ` +
+        `This needs about ${humanBytes(bytes)} and the drive would be left too full. ` +
+        `Pick a folder on a drive with more space.`;
+    }
+
+    $('btn-export').disabled = !!conflict || spaceBad || !exportDir;
+  }
+
+  // rough re-encode speed: multiple of realtime it takes to encode
+  function reencodeTimeFactor(q) {
+    return q === 'high' ? 1.4 : q === 'medium' ? 0.7 : 0.5;
+  }
+
+  // Lossless = the real proportion of each source's file. Re-encode tiers
+  // are estimated as a fraction of that (so they're always < lossless and
+  // ordered sensibly) — rough, hence the "~" in the UI.
+  const REENCODE_FRACTION = { high: 0.45, medium: 0.22, small: 0.08 };
+
+  function losslessBytes(clips) {
+    const bySource = new Map(Store.project.sources.map((s) => [s.id, s]));
+    return clips.reduce((sum, c) => {
+      const s = bySource.get(c.sourceId);
+      if (!s?.sizeBytes || !s?.durationSeconds) return sum;
+      return sum + s.sizeBytes * ((c.endSeconds - c.startSeconds) / s.durationSeconds);
+    }, 0);
+  }
+
+  function estimateBytes(quality, clips) {
+    const base = losslessBytes(clips);
+    if (quality === 'lossless') return base;
+    return base * (REENCODE_FRACTION[quality] ?? 0.22);
+  }
+
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const escapeHtml = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+    })[c]);
+
+  // --- wiring ---------------------------------------------
+  $('format-toggle').addEventListener('click', (e) => {
+    const f = e.target.closest('[data-format]');
+    if (f && !f.disabled) {
+      choice.format = f.dataset.format;
+      render();
+    }
+  });
+
+  $('quality-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-quality]');
+    if (row) {
+      choice.quality = row.dataset.quality;
+      if (choice.quality === 'lossless') choice.format = 'mkv';
+      render();
+    }
+  });
+
+  async function refreshDir() {
+    try {
+      const s = await api.getExportDirStatus();
+      exportDir = s.exportDir;
+      freeBytes = s.freeBytes;
+    } catch {
+      exportDir = null;
+      freeBytes = null;
+    }
+  }
+
+  $('btn-change-export-dir').addEventListener('click', async () => {
+    const r = await api.chooseExportDir();
+    if (r.canceled) return;
+    exportDir = r.exportDir;
+    freeBytes = r.freeBytes;
+    render();
+  });
+
+  // --- run the export ------------------------------------
+  api.onExportProgress(({ percent }) => {
+    if (percent == null) return;
+    $('export-bar').style.width = `${percent}%`;
+    $('export-percent').textContent = `${percent}%`;
+  });
+  api.onExportError((e) => {
+    $('export-error-detail').textContent = e.message;
+    showState('error');
+  });
+
+  $('btn-export').addEventListener('click', async () => {
+    const jobs = buildJobs();
+    if (!jobs.length) return;
+
+    showState('exporting');
+    $('export-bar').style.width = '0%';
+    $('export-percent').textContent = '0%';
+    $('exporting-sub').textContent =
+      choice.quality === 'lossless'
+        ? 'Copying and joining — this is quick.'
+        : 'Re-encoding — this can take a while.';
+
+    const result = await api.startExport({
+      jobs: jobs.map((j) => ({
+        name: j.name,
+        clips: j.clips.map((c) => ({
+          srcPath: c.srcPath,
+          startSeconds: c.startSeconds,
+          endSeconds: c.endSeconds,
+        })),
+      })),
+      format: choice.format,
+      quality: choice.quality,
+    });
+
+    if (!result.ok) {
+      if (result.error.code === 'CANCELLED') return showState('setup');
+      $('export-error-detail').textContent = result.error.message;
+      return showState('error');
+    }
+
+    const n = result.files.length;
+    $('done-sub').textContent =
+      `${n} file${n === 1 ? '' : 's'} saved to ${folderName(result.destDir)}`;
+    showState('done');
+  });
+
+  $('btn-cancel-export').addEventListener('click', async () => {
+    await api.cancelExport();
+    showState('setup');
+  });
+  $('btn-open-folder').addEventListener('click', () => api.revealExportDir());
+  $('btn-export-again').addEventListener('click', () => window.Router.go('trim'));
+  $('btn-export-retry').addEventListener('click', () => showState('setup'));
+
+  // --- register -----------------------------------------
   window.Router.register('export', {
-    canEnter: () => (window.Store.project?.clips.length ?? 0) > 0,
-    onShow: () => {},
+    canEnter: () => (Store.project?.clips.length ?? 0) > 0,
+    onShow: async () => {
+      showState('setup');
+      await refreshDir();
+      render();
+    },
   });
 })();

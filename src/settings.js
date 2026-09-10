@@ -60,6 +60,10 @@ function load() {
   } catch {
     cache = defaults();
   }
+  // Exports default to an "Exports" folder on the drive rips go to — the
+  // drive the user has already pointed at space, but kept separate from
+  // the raw rips (and never a bare drive root).
+  if (!cache.exportDir) cache.exportDir = path.join(cache.workingDir, 'Exports');
   return cache;
 }
 

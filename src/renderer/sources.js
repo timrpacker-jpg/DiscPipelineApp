@@ -37,6 +37,8 @@
 
     source.playableInChromium = probe.ok ? !!probe.playableInChromium : false;
     source.probeError = probe.ok ? null : probe.error?.message ?? 'Could not read file';
+    source.video = probe.ok ? probe.video ?? null : null; // for the export merge check
+    source.sizeBytes = probe.ok ? probe.sizeBytes ?? null : null;
 
     if (source.playableInChromium) {
       const { id } = await api.registerMediaFile(filePath);
@@ -59,7 +61,7 @@
   }
 
   // The disc-rip handoff: the ripped file becomes a source, proxy follows.
-  function addDiscRip({ name, filePath, durationSeconds, fps, disc }) {
+  function addDiscRip({ name, filePath, durationSeconds, fps, disc, video, sizeBytes }) {
     const project = Store.ensureProject();
     const { source } = P.addSource(project, {
       name,
@@ -70,6 +72,8 @@
       disc,
     });
     source.playableInChromium = false; // disc rips never are
+    source.video = video ?? null;
+    source.sizeBytes = sizeBytes ?? null;
     Store.touch();
     ensureProxy(source);
     return source;

@@ -21,6 +21,7 @@ const { Readable } = require('node:stream');
 
 const makemkv = require('./makemkv');
 const ffmpeg = require('./ffmpeg');
+const exporter = require('./exporter');
 const settings = require('./settings');
 
 const MAKEMKV_DOWNLOAD_URL = 'https://www.makemkv.com/download/';
@@ -381,6 +382,79 @@ ipcMain.handle('proxy:cancel', async (_event, sourceId) => {
   return { ok: true };
 });
 
+// --- export ---------------------------------------------------
+
+let activeExport = null;
+
+ipcMain.handle('export:dirStatus', async () => {
+  const { exportDir } = settings.load();
+  return { exportDir, freeBytes: await settings.freeSpaceFor(exportDir) };
+});
+
+ipcMain.handle('export:checkSpace', async (_event, neededBytes) => {
+  const { exportDir } = settings.load();
+  return { exportDir, ...(await settings.checkSpace(exportDir, neededBytes)) };
+});
+
+ipcMain.handle('export:chooseDir', async () => {
+  const current = settings.load().exportDir;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose where exported videos are saved',
+    defaultPath: current,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+  const exportDir = result.filePaths[0];
+  await settings.save({ exportDir });
+  return {
+    canceled: false,
+    exportDir,
+    freeBytes: await settings.freeSpaceFor(exportDir),
+  };
+});
+
+// jobs: [{ name, clips: [{ srcPath, startSeconds, endSeconds }] }]
+ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
+  if (activeExport) {
+    return { ok: false, error: { code: 'BUSY', message: 'Already exporting.' } };
+  }
+  const { exportDir } = settings.load();
+  const send = (channel, payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
+  };
+
+  try {
+    activeExport = exporter.runExport({
+      jobs,
+      format,
+      quality,
+      destDir: exportDir,
+      tmpRoot: path.join(app.getPath('userData'), 'export-tmp'),
+      onProgress: (p) => send('export:progress', p),
+    });
+    const { files } = await activeExport;
+    send('export:done', { files, destDir: exportDir });
+    return { ok: true, files, destDir: exportDir };
+  } catch (err) {
+    const payload = { code: err.code ?? 'EXPORT_FAILED', message: err.message };
+    send('export:error', payload);
+    return { ok: false, error: payload };
+  } finally {
+    activeExport = null;
+  }
+});
+
+ipcMain.handle('export:cancel', async () => {
+  activeExport?.cancel?.();
+  return { ok: true };
+});
+
+ipcMain.handle('export:reveal', async () => {
+  const { exportDir } = settings.load();
+  await fsp.mkdir(exportDir, { recursive: true });
+  await shell.openPath(exportDir);
+});
+
 // --- app lifecycle -------------------------------------------
 
 app.whenReady().then(() => {
@@ -397,5 +471,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   activeRip?.cancel?.();
+  activeExport?.cancel?.();
   for (const job of activeProxies.values()) job.cancel?.();
 });

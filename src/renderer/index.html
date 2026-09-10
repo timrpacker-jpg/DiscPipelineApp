@@ -292,9 +292,130 @@
     <!-- =================== EXPORT =================== -->
     <section class="screen" data-screen="export" hidden>
       <div class="stage">
-        <div class="card">
-          <div class="movie-title">Export</div>
-          <div class="state-note">Not built yet — this is the next screen after Trim.</div>
+        <!-- STATE: set up the export -->
+        <div class="substate" data-substate="setup">
+          <div class="card export-card">
+            <div class="card-heading" id="export-heading">Export</div>
+            <div class="card-sub" id="export-sub">—</div>
+
+            <div class="section-label">FORMAT</div>
+            <div class="format-toggle" id="format-toggle">
+              <button class="format-opt" data-format="mp4">MP4</button>
+              <button class="format-opt" data-format="mov">MOV</button>
+              <button class="format-opt selected" data-format="mkv">MKV</button>
+            </div>
+
+            <div class="section-label">QUALITY</div>
+            <div class="quality-list" id="quality-list">
+              <button class="quality-row selected" data-quality="lossless">
+                <span class="quality-radio selected"></span>
+                <span class="quality-text">
+                  <span class="quality-name">Full Lossless</span>
+                  <span class="quality-desc">
+                    Nothing re-encoded. Cuts snap to the nearest keyframe
+                    (usually under a second, up to a few on some discs). For
+                    exact cuts, choose High.
+                  </span>
+                </span>
+                <span class="quality-size" data-size="lossless">—</span>
+              </button>
+              <button class="quality-row" data-quality="high">
+                <span class="quality-radio"></span>
+                <span class="quality-text">
+                  <span class="quality-name">High</span>
+                  <span class="quality-desc">Visually identical, much smaller</span>
+                </span>
+                <span class="quality-size" data-size="high">—</span>
+              </button>
+              <button class="quality-row" data-quality="medium">
+                <span class="quality-radio"></span>
+                <span class="quality-text">
+                  <span class="quality-name">Medium</span>
+                  <span class="quality-desc">Great for most TVs and devices</span>
+                </span>
+                <span class="quality-size" data-size="medium">—</span>
+              </button>
+              <button class="quality-row" data-quality="small">
+                <span class="quality-radio"></span>
+                <span class="quality-text">
+                  <span class="quality-name">Small</span>
+                  <span class="quality-desc">Best for phones &amp; limited storage</span>
+                </span>
+                <span class="quality-size" data-size="small">—</span>
+              </button>
+            </div>
+
+            <div class="section-label">SAVE TO</div>
+            <div class="dest-row">
+              <div class="dest-icon">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#0071e3" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+              </div>
+              <div class="dest-text">
+                <div class="dest-label">Folder</div>
+                <div class="dest-path" id="export-dest">—</div>
+              </div>
+              <button class="dest-change" id="btn-change-export-dir">Change</button>
+            </div>
+
+            <button class="btn-primary" id="btn-export">Export</button>
+            <div class="est-line" id="export-est">—</div>
+          </div>
+
+          <!-- can't-combine warning (lossless + mixed formats + merged) -->
+          <div class="banner amber" id="banner-export" hidden>
+            <div class="banner-icon">⚠️</div>
+            <div class="banner-text" id="banner-export-text">—</div>
+          </div>
+        </div>
+
+        <!-- STATE: exporting -->
+        <div class="substate" data-substate="exporting" hidden>
+          <div class="card">
+            <div class="disc-art spinning">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Exporting…</div>
+            <div class="movie-meta" id="exporting-sub">This can take a while.</div>
+            <div class="progress">
+              <div class="progress-fill" id="export-bar" style="width: 0%"></div>
+            </div>
+            <div class="state-sub" id="export-percent">0%</div>
+            <button class="link-btn" id="btn-cancel-export">Cancel</button>
+          </div>
+        </div>
+
+        <!-- STATE: done -->
+        <div class="substate" data-substate="done" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Export complete</div>
+            <div class="movie-meta" id="done-sub">—</div>
+            <button class="btn-primary" id="btn-open-folder">Open Folder</button>
+            <button class="link-btn" id="btn-export-again">Back to Trim</button>
+          </div>
+        </div>
+
+        <!-- STATE: error -->
+        <div class="substate" data-substate="error" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Export failed</div>
+            <div class="state-note" id="export-error-detail">—</div>
+            <button class="link-btn" id="btn-export-retry">Back</button>
+          </div>
         </div>
       </div>
     </section>

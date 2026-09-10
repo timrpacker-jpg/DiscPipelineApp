@@ -34,12 +34,23 @@ contextBridge.exposeInMainWorld('discPipeline', {
   generateProxy: (opts) => ipcRenderer.invoke('proxy:generate', opts),
   cancelProxy: (sourceId) => ipcRenderer.invoke('proxy:cancel', sourceId),
 
+  // export
+  getExportDirStatus: () => ipcRenderer.invoke('export:dirStatus'),
+  checkExportSpace: (neededBytes) => ipcRenderer.invoke('export:checkSpace', neededBytes),
+  chooseExportDir: () => ipcRenderer.invoke('export:chooseDir'),
+  startExport: (opts) => ipcRenderer.invoke('export:start', opts),
+  cancelExport: () => ipcRenderer.invoke('export:cancel'),
+  revealExportDir: () => ipcRenderer.invoke('export:reveal'),
+
   // Progress events. Each returns an unsubscribe function so the renderer
   // can't accumulate duplicate listeners.
   onRipProgress: (cb) => subscribe('rip:progress', cb),
   onRipDone: (cb) => subscribe('rip:done', cb),
   onRipError: (cb) => subscribe('rip:error', cb),
   onProxyProgress: (cb) => subscribe('proxy:progress', cb),
+  onExportProgress: (cb) => subscribe('export:progress', cb),
+  onExportDone: (cb) => subscribe('export:done', cb),
+  onExportError: (cb) => subscribe('export:error', cb),
 });
 
 function subscribe(channel, cb) {

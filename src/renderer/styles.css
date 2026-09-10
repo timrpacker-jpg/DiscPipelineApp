@@ -1005,3 +1005,187 @@ body {
   color: var(--green); /* playhead nudge = green, matches the playhead */
 }
 
+
+/* ============ EXPORT SCREEN ============ */
+.export-card {
+  width: 520px;
+  text-align: left;
+  align-items: stretch;
+}
+.card-heading {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+  margin-bottom: 4px;
+}
+.card-sub {
+  font-size: 13.5px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+.card-sub b {
+  color: var(--text);
+  font-weight: 600;
+}
+.section-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-faint);
+  letter-spacing: 0.4px;
+  margin-top: 22px;
+  margin-bottom: 10px;
+}
+
+/* format segmented control */
+.format-toggle {
+  display: flex;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 2px;
+}
+.format-opt {
+  flex: 1;
+  text-align: center;
+  padding: 9px 0;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: var(--sans);
+}
+.format-opt.selected {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+.format-opt:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+/* quality radio list */
+.quality-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.quality-row {
+  background: var(--card);
+  padding: 13px 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+  border: none;
+  font-family: var(--sans);
+  text-align: left;
+  width: 100%;
+}
+.quality-radio {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.quality-radio.selected {
+  border-color: var(--accent);
+}
+.quality-radio.selected::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.quality-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.quality-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.quality-desc {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.quality-size {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  font-weight: 500;
+  white-space: nowrap;
+  margin-top: 1px;
+}
+.quality-row.selected .quality-size {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* destination */
+.dest-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.dest-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.dest-text {
+  flex: 1;
+  min-width: 0;
+}
+.dest-label {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.dest-path {
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dest-change {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  font-family: var(--sans);
+}
+.export-card .btn-primary {
+  margin-top: 24px;
+}
+.est-line {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-top: 10px;
+}

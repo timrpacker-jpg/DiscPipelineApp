@@ -194,14 +194,24 @@
   function continueToTrim() {
     // For now: the single main-feature file becomes one source. (Extras
     // and multi-file handling come with the fuller Trim UI.)
+    const feature = lastScan?.mainFeature;
     const source = window.Sources.addDiscRip({
       name: lastScan?.disc?.name ?? 'Disc',
       filePath: ripResult.files[0],
-      durationSeconds: lastScan?.mainFeature?.durationSeconds ?? null,
-      fps: lastScan?.mainFeature?.video?.fps ?? null,
+      durationSeconds: feature?.durationSeconds ?? null,
+      fps: feature?.video?.fps ?? null,
+      video: feature?.video
+        ? {
+            codec: feature.video.codec,
+            width: Number(String(feature.video.resolution ?? '').split('x')[0]) || null,
+            height: Number(String(feature.video.resolution ?? '').split('x')[1]) || null,
+            fps: feature.video.fps ?? null,
+          }
+        : null,
+      sizeBytes: feature?.sizeBytes ?? null,
       disc: {
         volumeLabel: lastScan?.disc?.volumeLabel ?? null,
-        titleId: lastScan?.mainFeature?.id ?? null,
+        titleId: feature?.id ?? null,
       },
     });
 
