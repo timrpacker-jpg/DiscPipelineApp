@@ -357,12 +357,13 @@
     playheadSeconds = Math.max(0, Math.min(dur || seconds, seconds));
     previewFrame(playheadSeconds);
     updatePlayhead();
-    updateSequencePlayhead();
+    updateOutputPlayhead();
     updateCaption();
     positionNudgePopover(); // follows the playhead when it's the target
   }
 
-  // --- sequence scrubber (assembled output) ------------------
+  // --- sequence position ------------------------------------
+  // Seconds into the assembled output at the current playhead.
   function sequenceSeconds() {
     const clip = selectedClip();
     if (!clip) return 0;
@@ -373,55 +374,31 @@
     return P.sequenceStartOf(Store.project, clip.id) + within;
   }
 
-  function renderSequenceBar() {
-    const bar = $('sequence-bar');
-    bar.innerHTML = '';
-    const project = Store.project;
-    const total = project ? P.totalDuration(project) : 0;
-    bar.hidden = !total;
-    if (!total) return;
-
-    let acc = 0;
-    for (const clip of P.orderedClips(project)) {
-      const d = P.clipDuration(clip);
-      const seg = document.createElement('div');
-      seg.className =
-        'seq-seg' + (clip.id === project.selectedClipId ? ' current' : '');
-      seg.style.left = `${(acc / total) * 100}%`;
-      seg.style.width = `${(d / total) * 100}%`;
-      bar.appendChild(seg);
-      acc += d;
-    }
-    const ph = document.createElement('div');
-    ph.className = 'seq-playhead';
-    ph.id = 'seq-playhead';
-    bar.appendChild(ph);
-    updateSequencePlayhead();
-  }
-
-  function updateSequencePlayhead() {
-    const ph = $('seq-playhead');
+  // The green playhead lives ON the output track now, running through the
+  // chips. It sits inside the current clip's chip at the proportional
+  // position, and jumps to the next chip when playback crosses a boundary.
+  function updateOutputPlayhead() {
+    const ph = $('output-playhead');
+    const clip = selectedClip();
     if (!ph) return;
-    const total = P.totalDuration(Store.project);
-    if (!total) return;
-    ph.style.left = `${Math.max(0, Math.min(100, (sequenceSeconds() / total) * 100))}%`;
-  }
-
-  // Jump the preview to a point in the assembled output.
-  function gotoSequenceTime(seconds, { play = false } = {}) {
-    const hit = P.clipAtSequenceTime(Store.project, seconds);
-    if (!hit) return;
-    const target = hit.clip.startSeconds + hit.offsetSeconds;
-
-    if (hit.clip.sourceId !== activeSourceId) {
-      loadSource(hit.clip.sourceId, { keepSelection: true });
+    if (!clip) {
+      ph.hidden = true;
+      return;
     }
-    Store.project.selectedClipId = hit.clip.id;
-    playheadSeconds = target;
-    previewFrame(target);
-    renderAll();
-
-    if (play) startSequenceFromHere();
+    const chipEl = $('output-track').querySelector(
+      `.chip[data-clip-id="${clip.id}"]`,
+    );
+    if (!chipEl) {
+      ph.hidden = true;
+      return;
+    }
+    const d = P.clipDuration(clip) || 1;
+    const frac = Math.max(
+      0,
+      Math.min(1, (playheadSeconds - clip.startSeconds) / d),
+    );
+    ph.hidden = false;
+    ph.style.left = `${chipEl.offsetLeft + frac * chipEl.offsetWidth}px`;
   }
 
   function startSequenceFromHere() {
@@ -632,6 +609,7 @@
 
       const chip = document.createElement('div');
       chip.className = 'chip';
+      chip.dataset.clipId = clip.id;
       chip.classList.toggle('selected', clip.id === project.selectedClipId);
       chip.innerHTML = `
         <span class="chip-dot"></span>
@@ -642,9 +620,8 @@
         <button class="chip-del" title="Remove this from the output" aria-label="Remove clip">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
         </button>`;
-      chip.addEventListener('click', () => selectClip(clip.id));
       chip.querySelector('.chip-del').addEventListener('click', (e) => {
-        e.stopPropagation(); // don't also select the chip
+        e.stopPropagation();
         removeClip(clip.id);
       });
       track.appendChild(chip);
@@ -656,6 +633,12 @@
         track.appendChild(arrow);
       }
     });
+
+    const ph = document.createElement('div');
+    ph.className = 'output-playhead';
+    ph.id = 'output-playhead';
+    track.appendChild(ph);
+    updateOutputPlayhead();
 
     // summary line reflects the merge/split toggle
     const total = P.totalDuration(project);
@@ -704,7 +687,7 @@
 
     playheadSeconds = video.currentTime;
     updatePlayhead();
-    updateSequencePlayhead();
+    updateOutputPlayhead();
     updateCaption();
   });
   video.addEventListener('play', () => {
@@ -728,9 +711,10 @@
   });
 
   function updateCaption() {
-    // Only the in-preview overlay shows the running time now.
-    const d = sourceDuration();
-    caption.textContent = `${timecode(playheadSeconds)} / ${timecode(d)}`;
+    // Position in the ASSEMBLED output, not the current source — that's
+    // what the output track (and playback) are about.
+    const total = P.totalDuration(Store.project) || sourceDuration();
+    caption.textContent = `${timecode(sequenceSeconds())} / ${timecode(total)}`;
   }
 
   // --- adding sources from here -------------------------
@@ -749,23 +733,35 @@
     renderSources();
     renderTimeline();
     renderOutput();
-    renderSequenceBar();
   }
 
-  // seek by clicking the sequence bar
-  $('sequence-bar').addEventListener('mousedown', (e) => {
+  // Click a chip in the output track to jump the playhead to that point in
+  // the sequence (proportional within the chip you click).
+  $('output-track').addEventListener('mousedown', (e) => {
+    if (e.target.closest('.chip-del')) return; // the bin handles its own click
+    const chipEl = e.target.closest('.chip');
+    if (!chipEl) return;
     e.preventDefault();
-    const bar = $('sequence-bar');
-    const total = P.totalDuration(Store.project);
-    if (!total) return;
+
+    const clip = P.clipById(Store.project, chipEl.dataset.clipId);
+    if (!clip) return;
+
     stopSequence();
-    const scrub = (clientX) => {
-      const rect = bar.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      gotoSequenceTime(frac * total);
-    };
-    scrub(e.clientX);
-    drag((ev) => scrub(ev.clientX));
+    const rect = chipEl.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+
+    if (clip.id !== Store.project.selectedClipId) {
+      if (clip.sourceId !== activeSourceId) {
+        loadSource(clip.sourceId, { keepSelection: true });
+      }
+      Store.project.selectedClipId = clip.id;
+    }
+    playheadSeconds = clip.startSeconds + frac * P.clipDuration(clip);
+    previewFrame(playheadSeconds);
+    nudgeTarget = null;
+    nudgePopover.hidden = true;
+    renderAll();
+    updateCaption();
   });
 
   // --- events ------------------------------------------
