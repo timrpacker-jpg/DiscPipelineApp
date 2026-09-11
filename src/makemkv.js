@@ -64,7 +64,7 @@ function findMakemkvcon() {
 
 const INFO = {
   TYPE: 1, // "DVD disc"
-  NAME: 2, // volume label, e.g. "THE_SUPER_MARIO_GALAXY_MOVIE"
+  NAME: 2, // disc: volume label; title: a title name, if the disc gives one
   CHAPTER_COUNT: 8,
   DURATION: 9, // "H:MM:SS"
   SIZE_HUMAN: 10, // "4.7 GB"
@@ -204,6 +204,7 @@ function parseRobotOutput(raw) {
         sourceTitleId: t.raw[INFO.SOURCE_TITLE_ID]
           ? Number(t.raw[INFO.SOURCE_TITLE_ID])
           : null,
+        name: t.raw[INFO.NAME] ?? null, // most discs don't name their titles
         outputFileName: t.raw[INFO.OUTPUT_FILENAME] ?? null,
         durationText: t.raw[INFO.DURATION] ?? null,
         durationSeconds: hmsToSeconds(t.raw[INFO.DURATION]),
@@ -244,9 +245,27 @@ function parseRobotOutput(raw) {
 // "THE_SUPER_MARIO_GALAXY_MOVIE" -> "The Super Mario Galaxy Movie"
 // "THE_MATRIX" -> "The Matrix". "THEWRONGMAN#8833" -> "Thewrongman"
 // (can't split run-together words, but at least drop the disc-ID junk).
+// Generic authoring-tool labels carry no real title — return null so the
+// UI can fall back to "Untitled disc".
+const JUNK_LABELS = new Set([
+  'DVD', 'DVDVIDEO', 'DVD_VIDEO', 'VIDEO', 'VIDEO_TS', 'VIDEOTS', 'AUDIO_TS',
+  'BLURAY', 'BLU_RAY', 'BD_ROM', 'BDROM', 'BDMV', 'BLURAY_DISC',
+  'UNTITLED', 'UNKNOWN', 'NEW', 'NEW_VOLUME', 'NONAME', 'NO_NAME',
+  'DISC', 'DISC1', 'DISC_1', 'MOVIE', 'FILM', 'LOGICAL_VOLUME_ID',
+  'DEFAULT', 'MY_DISC', 'ROOT',
+]);
 function prettifyLabel(label) {
-  return String(label)
-    .replace(/#\d+$/, '') // "#8833" disc-id junk (a bare "_1979" might be a year — leave it)
+  const bare = String(label).trim().replace(/#\d+$/, '');
+  const key = bare.toUpperCase().replace(/[\s.]+/g, '_');
+  if (
+    !bare ||
+    JUNK_LABELS.has(key) ||
+    /^\d+$/.test(bare) || // all digits
+    bare.replace(/[^A-Za-z]/g, '').length < 2 // no real letters
+  ) {
+    return null;
+  }
+  return bare
     .replace(/[._]+/g, ' ')
     .trim()
     .toLowerCase()
@@ -499,11 +518,73 @@ function ripTitles({
   return promise;
 }
 
+/**
+ * Rip a specific set of titles, one after another into the same folder.
+ *
+ * `makemkvcon` only rips one title (or "all") per run, so a chosen subset
+ * means one run each. Slightly slower to start each (the drive re-seeks)
+ * but it keeps junk titles off the disk entirely.
+ *
+ *   titleIds   array of MakeMKV title indexes (numbers)
+ *   onProgress ({ ...ripTitles fields, titleIndex, titleTotal, overallPercent })
+ *
+ * Resolves { files: [...all paths], destDir }. `.cancel()` stops after the
+ * current title.
+ */
+function ripManyTitles({
+  discIndex = 0,
+  titleIds,
+  destDir,
+  makemkvconPath,
+  onProgress,
+}) {
+  let cancelled = false;
+  let current = null;
+
+  const promise = (async () => {
+    const ids = (titleIds ?? []).map(String);
+    const files = [];
+    for (let i = 0; i < ids.length; i++) {
+      if (cancelled) {
+        const err = new Error('Rip cancelled.');
+        err.code = 'CANCELLED';
+        throw err;
+      }
+      current = ripTitles({
+        discIndex,
+        titleSpec: ids[i],
+        destDir,
+        makemkvconPath,
+        onProgress: (p) =>
+          onProgress?.({
+            ...p,
+            titleIndex: i,
+            titleTotal: ids.length,
+            overallPercent: Math.min(
+              100,
+              Math.round(((i + (p.percent || 0) / 100) / ids.length) * 100),
+            ),
+          }),
+      });
+      const { files: got } = await current;
+      files.push(...got);
+    }
+    return { files, destDir };
+  })();
+
+  promise.cancel = () => {
+    cancelled = true;
+    current?.cancel?.();
+  };
+  return promise;
+}
+
 module.exports = {
   findMakemkvcon,
   scanDisc,
   runInfo,
   ripTitles,
+  ripManyTitles,
   sanitizeFolderName,
   parseRobotOutput,
   splitRobotFields,

@@ -1,9 +1,16 @@
 // Rip screen. Runs in the sandboxed page; talks to the drive only through
 // window.discPipeline.* (see src/preload.js / src/main.js).
+//
+// The disc view guesses what's on the disc (src/renderer/disc-classify.js):
+// a movie, a TV series, or "not sure". The guess drives a grouped title
+// list with a tick box and rename field per title, and a Movie / TV series
+// / "Show everything" control so the user can overrule it. Only the ticked
+// titles get ripped, each to its own file.
 
 (function () {
   const api = window.discPipeline;
   const { humanDuration, humanBytes, folderName } = window.Fmt;
+  const { analyzeDisc } = window.DiscClassify;
 
   const screen = document.querySelector('.screen[data-screen="rip"]');
   const $ = (id) => document.getElementById(id);
@@ -14,44 +21,241 @@
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
 
+  const escapeHtml = (s) =>
+    String(s).replace(/[&<>"]/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+    })[c]);
+  const baseName = (p) =>
+    p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+
   // --- screen state -------------------------------------------------
-  const selection = { includeExtras: false, includeSubtitles: true };
+  const selection = { includeSubtitles: true };
   let lastScan = null;
+  let analysis = null; // analyzeDisc(...) for the current mode
+  let mode = 'auto'; // 'film' | 'tv' | 'manual' once a disc is loaded
+  const picks = new Map(); // titleId -> { checked, name, touchedCheck }
+  const expandedGroups = new Set(); // group keys the user has un-collapsed
   let discDevice = null; // "F:" etc., for the eject button
   let workingDir = null;
   let freeBytes = null;
 
-  // --- what would we rip, and how big is it? ----------------------
-  const titlesToRip = () =>
-    !lastScan?.titles?.length
-      ? []
-      : selection.includeExtras
-        ? lastScan.titles
-        : [lastScan.mainFeature];
+  const titleById = (id) =>
+    (lastScan?.titles ?? []).find((t) => t.id === id) ?? null;
 
-  const estimatedBytes = () =>
-    titlesToRip().reduce((sum, t) => sum + (t?.sizeBytes ?? 0), 0);
+  // Ticked titles, in the order they're shown.
+  const checkedTitleIds = () =>
+    analysis
+      ? analysis.groups
+          .flatMap((g) => g.titleIds)
+          .filter((id) => picks.get(id)?.checked)
+      : [];
 
-  // --- rendering -------------------------------------------------
+  // --- rendering the disc view -----------------------------------
   function renderDisc(scan) {
     $('disc-title').textContent = scan.disc?.name || 'Untitled disc';
     const bits = [];
     if (scan.disc?.type) bits.push(scan.disc.type.replace(/ disc$/i, ''));
-    if (scan.mainFeature?.durationSeconds) {
-      bits.push(humanDuration(scan.mainFeature.durationSeconds));
-    }
-    const n = scan.extras?.length ?? 0;
-    if (n) bits.push(`${n} extra${n === 1 ? '' : 's'}`);
+    const n = scan.titles?.length ?? 0;
+    bits.push(`${n} title${n === 1 ? '' : 's'}`);
     $('disc-meta').textContent = bits.join('  ·  ');
+
+    mode = 'auto';
+    analysis = analyzeDisc(scan.titles, scan.disc, 'auto');
+    mode = analysis.mode;
+
+    expandedGroups.clear();
+    picks.clear();
+    for (const t of scan.titles ?? []) {
+      picks.set(t.id, {
+        checked: !!analysis.perTitle[t.id]?.checkedByDefault,
+        name: '',
+        touchedCheck: false,
+      });
+    }
+
+    renderModeControl();
+    renderTitleList();
+    refreshSelection();
+  }
+
+  function setMode(next) {
+    if (next === mode || !lastScan) return;
+    mode = next;
+    analysis = analyzeDisc(lastScan.titles, lastScan.disc, mode);
+    // Titles the user hasn't touched adopt the new mode's default tick;
+    // anything they've toggled by hand stays as they left it. Typed names
+    // always stick.
+    for (const t of lastScan.titles ?? []) {
+      const p = picks.get(t.id);
+      if (p && !p.touchedCheck) {
+        p.checked = !!analysis.perTitle[t.id]?.checkedByDefault;
+      }
+    }
+    renderModeControl();
+    renderTitleList();
+    refreshSelection();
+  }
+
+  function renderModeControl() {
+    for (const btn of $('mode-control').children) {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    }
+    $('mode-hint').textContent = modeHint();
+  }
+
+  function modeHint() {
+    const detected = analysis.shape === 'unclear' ? 'manual' : analysis.shape;
+    const guessed = mode === detected;
+    const countOf = (key) =>
+      analysis.groups.find((g) => g.key === key)?.titleIds.length ?? 0;
+
+    if (mode === 'film') {
+      const others = countOf('extras') + countOf('other');
+      return guessed
+        ? `Looks like a movie — the main feature, plus ${others} other title${others === 1 ? '' : 's'}.`
+        : 'Reading this disc as a movie.';
+    }
+    if (mode === 'tv') {
+      const eps = countOf('episodes');
+      return guessed
+        ? `Looks like a TV disc — ${eps} episode${eps === 1 ? '' : 's'}.`
+        : `Reading this disc as a TV series — ${eps} episode${eps === 1 ? '' : 's'}.`;
+    }
+    return guessed
+      ? "Not sure what's on this disc — tick the titles you want to keep."
+      : 'Showing every title on the disc.';
+  }
+
+  function renderTitleList() {
+    const wrap = $('title-list');
+    wrap.innerHTML = '';
+    for (const group of analysis.groups) {
+      const collapsed = group.collapsed && !expandedGroups.has(group.key);
+
+      const g = document.createElement('div');
+      g.className = 'title-group';
+
+      const head = document.createElement('div');
+      head.className = 'title-group-head';
+      head.innerHTML =
+        `<span class="title-group-label">${escapeHtml(group.label)}</span>` +
+        `<span class="title-group-count">${group.titleIds.length}</span>`;
+      if (group.collapsed) {
+        const toggle = document.createElement('button');
+        toggle.className = 'title-group-toggle';
+        toggle.textContent = collapsed ? 'Show' : 'Hide';
+        toggle.addEventListener('click', () => {
+          if (collapsed) expandedGroups.add(group.key);
+          else expandedGroups.delete(group.key);
+          renderTitleList();
+        });
+        head.appendChild(toggle);
+      }
+      g.appendChild(head);
+
+      if (!collapsed) {
+        const rows = document.createElement('div');
+        rows.className = 'title-group-rows';
+        for (const id of group.titleIds) rows.appendChild(renderTitleRow(id));
+        g.appendChild(rows);
+      }
+      wrap.appendChild(g);
+    }
+  }
+
+  function renderTitleRow(id) {
+    const t = titleById(id);
+    const info = analysis.perTitle[id];
+    const pick = picks.get(id);
+
+    const row = document.createElement('div');
+    row.className = 'title-row' + (pick.checked ? ' checked' : '');
+
+    const box = document.createElement('button');
+    box.className = 'title-check' + (pick.checked ? ' on' : '');
+    box.type = 'button';
+    box.setAttribute('role', 'checkbox');
+    box.setAttribute('aria-checked', String(pick.checked));
+    box.setAttribute('aria-label', `Keep ${info.label}`);
+
+    const main = document.createElement('div');
+    main.className = 'title-row-main';
+    const dur = humanDuration(t?.durationSeconds) || 'unknown length';
+    const ch = t?.chapterCount
+      ? ` · ${t.chapterCount} chapter${t.chapterCount === 1 ? '' : 's'}`
+      : '';
+    main.innerHTML =
+      `<div class="title-row-top">` +
+      `<span class="title-row-label">${escapeHtml(info.label)}</span>` +
+      `<span class="title-row-dur">${escapeHtml(dur)}${ch}</span>` +
+      `</div>` +
+      (info.guess
+        ? `<div class="title-row-guess">${escapeHtml(info.guess)}</div>`
+        : '');
+
+    const name = document.createElement('input');
+    name.className = 'title-row-name';
+    name.type = 'text';
+    name.value = pick.name;
+    name.placeholder = info.suggestedName || 'Name this title';
+    name.addEventListener('input', () => {
+      pick.name = name.value;
+    });
+    // don't let clicks/keys in the name field toggle the row
+    for (const ev of ['click', 'keydown', 'mousedown']) {
+      name.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    main.appendChild(name);
+
+    const toggle = () => {
+      pick.checked = !pick.checked;
+      pick.touchedCheck = true;
+      row.classList.toggle('checked', pick.checked);
+      box.classList.toggle('on', pick.checked);
+      box.setAttribute('aria-checked', String(pick.checked));
+      refreshSelection();
+    };
+    box.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggle();
+    });
+    row.addEventListener('click', toggle);
+
+    row.appendChild(box);
+    row.appendChild(main);
+    return row;
+  }
+
+  // rip-button label + space check, without redrawing the list (keeps
+  // focus in a rename field the user might be typing in)
+  function refreshSelection() {
+    const n = checkedTitleIds().length;
+    $('btn-rip').textContent = ripLabel(n);
     updateSpaceCheck();
+  }
+
+  function ripLabel(n) {
+    if (n === 0) return 'Rip';
+    if (mode === 'tv') return n === 1 ? 'Rip 1 Episode' : `Rip ${n} Episodes`;
+    if (mode === 'film' && n === 1) return 'Rip This Movie';
+    return n === 1 ? 'Rip 1 Title' : `Rip ${n} Titles`;
   }
 
   // Inline, non-modal. The rule isn't "does it fit" — it's "will the
   // drive still have safe room left afterwards". See src/settings.js.
   async function updateSpaceCheck() {
-    const needed = estimatedBytes();
+    const chosen = checkedTitleIds();
+    const needed = chosen.reduce(
+      (sum, id) => sum + (titleById(id)?.sizeBytes ?? 0),
+      0,
+    );
     const banner = $('banner-space');
 
+    if (chosen.length === 0) {
+      banner.hidden = true;
+      $('btn-rip').disabled = true;
+      return;
+    }
     if (!needed) {
       banner.hidden = true;
       $('btn-rip').disabled = false;
@@ -87,11 +291,14 @@
       selection[key] = !selection[key];
       el.classList.toggle('on', selection[key]);
       el.setAttribute('aria-checked', String(selection[key]));
-      if (key === 'includeExtras') updateSpaceCheck();
     });
   }
-  wireSwitch($('toggle-extras'), 'includeExtras');
   wireSwitch($('toggle-subs'), 'includeSubtitles');
+
+  $('mode-control').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mode]');
+    if (btn) setMode(btn.dataset.mode);
+  });
 
   // --- scanning -----------------------------------------------
   async function refreshWorkingDir() {
@@ -118,6 +325,9 @@
         showState('disc');
         $('disc-title').textContent = 'Ready to rip';
         $('disc-meta').textContent = 'Insert a disc once setup is done';
+        $('mode-control').hidden = true;
+        $('mode-hint').hidden = true;
+        $('title-list').innerHTML = '';
         $('banner-setup').hidden = false;
         $('banner-space').hidden = true;
         $('btn-rip').disabled = true;
@@ -125,7 +335,8 @@
       }
 
       $('banner-setup').hidden = true;
-      $('btn-rip').disabled = false;
+      $('mode-control').hidden = false;
+      $('mode-hint').hidden = false;
 
       if (result.error?.code === 'NO_DISC') return showState('no-disc');
       if (result.error) {
@@ -146,16 +357,27 @@
 
   api.onRipProgress((p) => {
     const saving = p.phase === 'saving';
-    // Bar only appears once the actual write starts (the analyze/decrypt
-    // pass has its own scale and would make the bar jump backwards).
-    $('rip-progress').hidden = !saving;
-    $('rip-percent').hidden = !saving;
+    const pct = p.overallPercent ?? p.percent ?? 0;
+    // The bar appears once the first write starts (the analyze/decrypt pass
+    // has its own scale and would make it jump backwards). On a multi-title
+    // rip it then stays put through each title's prep gap.
+    const show = saving || pct > 0;
+    $('rip-progress').hidden = !show;
+    $('rip-percent').hidden = !show;
+    if (show) {
+      $('rip-bar').style.width = `${pct}%`;
+      $('rip-percent').textContent = `${pct}%`;
+    }
     if (saving) {
-      $('rip-bar').style.width = `${p.percent}%`;
-      $('rip-percent').textContent = `${p.percent}%`;
-      $('rip-task').textContent = 'Saving the video…';
+      $('rip-task').textContent =
+        p.titleTotal > 1
+          ? `Saving video ${p.titleIndex + 1} of ${p.titleTotal}…`
+          : 'Saving the video…';
     } else {
-      $('rip-task').textContent = p.task || 'Preparing to rip…';
+      $('rip-task').textContent =
+        p.titleTotal > 1
+          ? `Preparing video ${p.titleIndex + 1} of ${p.titleTotal}…`
+          : p.task || 'Preparing to rip…';
     }
   });
 
@@ -165,7 +387,8 @@
   });
 
   async function startRip() {
-    if (!titlesToRip().length) return;
+    const titleIds = checkedTitleIds();
+    if (!titleIds.length) return;
 
     showState('ripping');
     $('rip-title').textContent = `Ripping ${lastScan.disc?.name ?? 'disc'}`;
@@ -175,14 +398,10 @@
     $('rip-bar').style.width = '0%';
     $('rip-percent').textContent = '0%';
 
-    const titleSpec = selection.includeExtras
-      ? 'all'
-      : String(lastScan.mainFeature.id);
-
     const result = await api.startRip({
       discIndex: 0,
       discName: lastScan.disc?.name ?? 'Disc',
-      titleSpec,
+      titleIds,
     });
 
     if (!result.ok) {
@@ -202,8 +421,7 @@
   // --- Rip -> Trim: every ripped file becomes a source -------------
   // MakeMKV names its outputs after the titles it kept; match each ripped
   // file back to its scanned title (by that name) to recover duration /
-  // codec / size. The main feature keeps the disc name; extras are
-  // "<disc> — Extra 1", "— Extra 2", ... (rename to taste in Trim).
+  // codec / size and the name the user chose or we suggested.
   function scanVideo(title) {
     if (!title?.video) return null;
     const [w, h] = String(title.video.resolution ?? '').split('x');
@@ -216,25 +434,27 @@
   }
 
   function continueToTrim() {
-    const discName = lastScan?.disc?.name ?? 'Disc';
     const byOutputName = new Map(
       (lastScan?.titles ?? []).map((t) => [t.outputFileName, t]),
     );
-    const mainId = lastScan?.mainFeature?.id;
+    const per = analysis?.perTitle ?? {};
+    const chosenIds = checkedTitleIds();
 
-    const rows = ripResult.files.map((filePath, i) => {
+    const rows = (ripResult?.files ?? []).map((filePath, i) => {
       const base = filePath.split(/[\\/]/).pop();
-      const title = byOutputName.get(base) ?? null;
-      return { filePath, title, isMain: title ? title.id === mainId : i === 0 };
+      const title = byOutputName.get(base) ?? titleById(chosenIds[i]) ?? null;
+      return { filePath, title };
     });
-    if (!rows.some((r) => r.isMain) && rows[0]) rows[0].isMain = true;
 
-    let extraN = 0;
     let firstSourceId = null;
-    for (const row of rows) {
+    rows.forEach((row, i) => {
       const t = row.title;
+      const info = t ? per[t.id] : null;
+      const typed = t ? picks.get(t.id)?.name?.trim() : '';
+      const name = typed || info?.suggestedName || baseName(row.filePath);
+
       const source = window.Sources.addDiscRip({
-        name: row.isMain ? discName : `${discName} — Extra ${++extraN}`,
+        name,
         filePath: row.filePath,
         durationSeconds: t?.durationSeconds ?? null,
         fps: t?.video?.fps ?? null,
@@ -245,8 +465,8 @@
           titleId: t?.id ?? null,
         },
       });
-      if (row.isMain || !firstSourceId) firstSourceId = source.id;
-    }
+      if (i === 0) firstSourceId = source.id;
+    });
 
     window.Router.go('trim');
     window.dispatchEvent(

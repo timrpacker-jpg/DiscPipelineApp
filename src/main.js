@@ -265,35 +265,46 @@ ipcMain.handle('settings:revealWorkingDir', async () => {
 
 // --- ripping ---------------------------------------------------
 
-ipcMain.handle('rip:start', async (event, { discIndex = 0, discName, titleSpec }) => {
-  if (activeRip) {
-    return { ok: false, error: { code: 'BUSY', message: 'Already ripping.' } };
-  }
+ipcMain.handle(
+  'rip:start',
+  async (event, { discIndex = 0, discName, titleSpec, titleIds }) => {
+    if (activeRip) {
+      return { ok: false, error: { code: 'BUSY', message: 'Already ripping.' } };
+    }
 
-  const { workingDir } = settings.load();
-  const destDir = path.join(workingDir, makemkv.sanitizeFolderName(discName));
-  const send = (channel, payload) => {
-    if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
-  };
+    const { workingDir } = settings.load();
+    const destDir = path.join(workingDir, makemkv.sanitizeFolderName(discName));
+    const send = (channel, payload) => {
+      if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
+    };
 
-  try {
-    activeRip = makemkv.ripTitles({
-      discIndex,
-      titleSpec,
-      destDir,
-      onProgress: (p) => send('rip:progress', p),
-    });
-    const { files } = await activeRip;
-    send('rip:done', { files, destDir });
-    return { ok: true, files, destDir };
-  } catch (err) {
-    const payload = { code: err.code ?? 'RIP_FAILED', message: err.message };
-    send('rip:error', payload);
-    return { ok: false, error: payload };
-  } finally {
-    activeRip = null;
-  }
-});
+    try {
+      activeRip =
+        Array.isArray(titleIds) && titleIds.length
+          ? makemkv.ripManyTitles({
+              discIndex,
+              titleIds,
+              destDir,
+              onProgress: (p) => send('rip:progress', p),
+            })
+          : makemkv.ripTitles({
+              discIndex,
+              titleSpec,
+              destDir,
+              onProgress: (p) => send('rip:progress', p),
+            });
+      const { files } = await activeRip;
+      send('rip:done', { files, destDir });
+      return { ok: true, files, destDir };
+    } catch (err) {
+      const payload = { code: err.code ?? 'RIP_FAILED', message: err.message };
+      send('rip:error', payload);
+      return { ok: false, error: payload };
+    } finally {
+      activeRip = null;
+    }
+  },
+);
 
 ipcMain.handle('rip:cancel', async () => {
   activeRip?.cancel?.();

@@ -389,6 +389,217 @@ body {
   margin-top: 18px;
 }
 
+/* ---- Rip: disc view with the title list ---- */
+/* The disc view is the one tall screen — let the stage scroll and sit the
+   card near the top instead of centering it (which would push the Rip
+   button off a short window). Other rip substates stay centered. */
+.screen[data-screen='rip']
+  .stage:has(.substate[data-substate='disc']:not([hidden])) {
+  justify-content: flex-start;
+  overflow-y: auto;
+  padding-top: 36px;
+  padding-bottom: 36px;
+}
+
+.disc-card {
+  width: 560px;
+  padding-top: 28px;
+}
+.substate[data-substate='disc'] .banner {
+  width: 560px;
+}
+/* the disc view is dense — shrink the header so the list + Rip button
+   both fit without the card running off a 820px-tall window */
+.disc-card .disc-art {
+  width: 60px;
+  height: 60px;
+  border-radius: 15px;
+  margin-bottom: 14px;
+}
+.disc-card .disc-art svg {
+  width: 26px;
+  height: 26px;
+}
+.disc-card .movie-title {
+  font-size: 21px;
+}
+.disc-card .movie-meta {
+  margin-bottom: 18px;
+}
+.disc-card .advanced-link {
+  margin-bottom: 14px;
+}
+
+/* Movie / TV series / Show everything — segmented, like the export format
+   control but sitting on the card's own white */
+.mode-control {
+  width: 100%;
+  display: flex;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.mode-opt {
+  flex: 1;
+  text-align: center;
+  padding: 8px 0;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: var(--sans);
+}
+.mode-opt.active {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+.mode-hint {
+  font-size: 12.5px;
+  color: var(--text-dim);
+  text-align: center;
+  margin-bottom: 18px;
+  line-height: 1.4;
+}
+
+.title-list {
+  width: 100%;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.title-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px 2px;
+}
+.title-group-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.title-group-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+  background: var(--bg);
+  border-radius: 100px;
+  padding: 1px 7px;
+}
+.title-group-toggle {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: var(--sans);
+}
+.title-group-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.title-row {
+  background: var(--card);
+  padding: 11px 14px;
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  cursor: pointer;
+  text-align: left;
+}
+.title-row:hover {
+  background: #fafafa;
+}
+.title-row.checked {
+  background: var(--accent-soft);
+}
+.title-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--text-faint);
+  background: var(--card);
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+}
+.title-check.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.title-check.on::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 5px;
+  height: 10px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.title-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.title-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.title-row-label {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.title-row-dur {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.title-row-guess {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.title-row-name {
+  width: 100%;
+  margin-top: 8px;
+  font-size: 12.5px;
+  font-family: var(--sans);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 8px;
+  outline: none;
+}
+.title-row-name:focus {
+  border-color: var(--accent);
+}
+.title-row-name::placeholder {
+  color: var(--text-faint);
+}
+
 /* ============ TRIM SCREEN ============ */
 
 .workspace {

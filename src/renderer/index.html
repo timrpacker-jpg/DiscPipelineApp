@@ -59,7 +59,7 @@
 
         <!-- STATE: disc found -->
         <div class="substate" data-substate="disc" hidden>
-          <div class="card">
+          <div class="card disc-card">
             <div class="disc-art">
               <svg viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
@@ -70,20 +70,21 @@
             <div class="movie-title" id="disc-title">—</div>
             <div class="movie-meta" id="disc-meta">—</div>
 
+            <div
+              class="mode-control"
+              id="mode-control"
+              role="group"
+              aria-label="What's on this disc"
+            >
+              <button class="mode-opt" data-mode="film">Movie</button>
+              <button class="mode-opt" data-mode="tv">TV series</button>
+              <button class="mode-opt" data-mode="manual">Show everything</button>
+            </div>
+            <div class="mode-hint" id="mode-hint">—</div>
+
+            <div class="title-list" id="title-list"></div>
+
             <div class="options">
-              <div class="option-row">
-                <div>
-                  <div class="option-label">Include extras</div>
-                  <div class="option-sub">Deleted scenes, bonus features</div>
-                </div>
-                <button
-                  class="switch"
-                  id="toggle-extras"
-                  role="switch"
-                  aria-checked="false"
-                  aria-label="Include extras"
-                ></button>
-              </div>
               <div class="option-row">
                 <div>
                   <div class="option-label">Include subtitles</div>
@@ -427,6 +428,7 @@
     <!-- helpers first, then the router (defines window.Router synchronously),
          then the screen modules that register with it -->
     <script src="format.js"></script>
+    <script src="disc-classify.js"></script>
     <script src="project.js"></script>
     <script src="store.js"></script>
     <script src="sources.js"></script>

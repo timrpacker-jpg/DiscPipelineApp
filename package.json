@@ -6,6 +6,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node src/disc-classify.test.js",
     "probe:makemkv": "node src/makemkv-probe.js"
   },
   "author": "Tim Packer",
