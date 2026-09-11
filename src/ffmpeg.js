@@ -71,6 +71,7 @@ function probeFile(filePath) {
       'json',
       '-show_format',
       '-show_streams',
+      '-show_chapters',
       filePath,
     ]);
 
@@ -131,6 +132,17 @@ function shapeProbe(raw) {
     CHROMIUM_VIDEO.has(video.codec) &&
     (audio.length === 0 || audio.some((a) => CHROMIUM_AUDIO.has(a.codec)));
 
+  // Real chapter marks baked into the file (MakeMKV writes these from the
+  // disc's own PGC/playlist chapter breaks). Only the "add real chapter
+  // support" feature reads this — everything else ignores it.
+  const chapters = (raw.chapters ?? [])
+    .map((c) => ({
+      startSeconds: c.start_time != null ? Number(c.start_time) : null,
+      title: c.tags?.title ?? null,
+    }))
+    .filter((c) => Number.isFinite(c.startSeconds))
+    .sort((a, b) => a.startSeconds - b.startSeconds);
+
   return {
     durationSeconds: raw.format?.duration ? Number(raw.format.duration) : null,
     sizeBytes: raw.format?.size ? Number(raw.format.size) : null,
@@ -138,6 +150,7 @@ function shapeProbe(raw) {
     video,
     audio,
     subtitles,
+    chapters,
     playableInChromium,
   };
 }

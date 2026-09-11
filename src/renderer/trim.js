@@ -315,6 +315,27 @@
       addSeg('context', 0, dur);
     }
 
+    // Chapter marks — the source's own chapters, drawn across the whole
+    // strip (context included), not just the currently kept clip.
+    const source = P.sourceById(project, activeSourceId);
+    for (const ch of source?.chapters ?? []) {
+      const mark = document.createElement('div');
+      mark.className = `chapter-mark ${ch.kind}`;
+      mark.style.left = pctOf(ch.timeSeconds);
+      if (ch.kind === 'user') {
+        mark.title = 'Right-click to remove this chapter mark';
+        mark.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          P.removeChapter(project, activeSourceId, ch.id);
+          Store.touch();
+        });
+      } else {
+        mark.title = 'A chapter mark from the disc';
+      }
+      timelineEl.appendChild(mark);
+    }
+
     playheadEl = document.createElement('div');
     playheadEl.className = 'playhead';
     timelineEl.appendChild(playheadEl);
@@ -716,6 +737,24 @@
 
   $('tool-delete').addEventListener('click', () => removeClip(selectedClip()?.id));
 
+  // Drop a user chapter mark at the playhead's current position in the
+  // source (not the clip — chapters live on the source, like the official
+  // ones, so they survive a later re-trim the same way).
+  $('tool-add-chapter').addEventListener('click', () => {
+    if (!activeSourceId) return;
+    P.addUserChapter(Store.project, activeSourceId, playheadSeconds);
+    Store.touch();
+  });
+
+  // Per-clip: this segment contributes no chapter marks to the export,
+  // even if its source has some in range.
+  $('tool-ignore-chapters').addEventListener('click', () => {
+    const clip = selectedClip();
+    if (!clip) return;
+    P.toggleIgnoreChapters(Store.project, clip.id);
+    Store.touch();
+  });
+
   // --- rendering: output track ---------------------------
   function renderOutput() {
     const project = Store.project;
@@ -755,6 +794,21 @@
         track.appendChild(arrow);
       }
     });
+
+    // Chapter marks on the assembled output — official + user marks from
+    // every clip that isn't flagged "ignore chapters", positioned at their
+    // real spot in the final sequence.
+    for (const mark of P.outputChapterMarks(project)) {
+      const at = P.clipAtSequenceTime(project, mark.seconds);
+      const chipEl = at && track.querySelector(`.chip[data-clip-id="${at.clip.id}"]`);
+      if (!chipEl) continue;
+      const d = P.clipDuration(at.clip) || 1;
+      const frac = Math.max(0, Math.min(1, at.offsetSeconds / d));
+      const el = document.createElement('div');
+      el.className = 'chapter-mark output';
+      el.style.left = `${chipEl.offsetLeft + frac * chipEl.offsetWidth}px`;
+      track.appendChild(el);
+    }
 
     const ph = document.createElement('div');
     ph.className = 'output-playhead';
@@ -857,6 +911,11 @@
     renderOutput();
     const active = P.sourceById(Store.project, activeSourceId);
     if (active) $('scrub-title').textContent = active.name;
+
+    const clip = selectedClip();
+    $('tool-add-chapter').disabled = !activeSourceId;
+    $('tool-ignore-chapters').disabled = !clip;
+    $('tool-ignore-chapters').classList.toggle('active', !!clip?.ignoreChapters);
   }
 
   // Click a chip in the output track to jump the playhead to that point in

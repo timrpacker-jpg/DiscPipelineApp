@@ -74,10 +74,19 @@ function findRepeatedNames(titles) {
   return repeated;
 }
 
-// Two titles that run the same length, take the same space and carry the
-// same chapter count are almost certainly the same content reached two
-// ways — the classic Blu-ray "playlist obfuscation" junk. Keep the one
-// with the lower title number, flag the rest.
+// Two titles that run to the exact same second, take almost exactly the
+// same space and carry the same chapter count are almost certainly the
+// same content reached two ways — the classic Blu-ray "playlist
+// obfuscation" junk. Keep the one with the lower title number, flag the
+// rest.
+//
+// This has to be strict. Episodes of a show are frequently encoded at a
+// constant bitrate for a fixed runtime, so on a title-length basis alone
+// several *genuinely different* episodes can land within a percent of
+// each other's file size — that's normal, not duplication. Call the
+// caller's attention to that: it's why this only ever runs on titles that
+// didn't already sort into a recognised episode cluster (see
+// analyzeDisc) — the one place near-identical siblings are expected.
 function findDuplicates(titles) {
   const dup = new Set();
   const sorted = [...titles].sort((a, b) => dur(a) - dur(b));
@@ -85,12 +94,12 @@ function findDuplicates(titles) {
     for (let j = i + 1; j < sorted.length; j++) {
       const a = sorted[i];
       const b = sorted[j];
-      if (dur(b) - dur(a) > 2) break;
+      if (dur(b) !== dur(a)) break; // sorted — nothing further can match
       const sizeClose =
         a.sizeBytes && b.sizeBytes
           ? Math.abs(a.sizeBytes - b.sizeBytes) /
               Math.max(a.sizeBytes, b.sizeBytes) <=
-            0.02
+            0.005
           : true;
       if (sizeClose && (a.chapterCount ?? 0) === (b.chapterCount ?? 0)) {
         dup.add((titleNumber(a) <= titleNumber(b) ? b : a).id);
@@ -373,11 +382,19 @@ function buildManual(ctx) {
  */
 function analyzeDisc(titles, disc, mode = 'auto') {
   const valid = (titles ?? []).filter((t) => dur(t) > 0);
-  const dupIds = findDuplicates(valid);
+
+  // Cluster episodes first, on the full un-deduplicated list — see the
+  // comment on findDuplicates for why order matters here. Only titles
+  // that *aren't* part of a recognised episode run (or the Play All) are
+  // ever candidates for "this is a duplicate of that".
+  const episodes = findEpisodeCluster(valid);
+  const playAll = findPlayAll(valid, episodes);
+  const claimed = new Set(
+    [...(episodes ?? []), playAll].filter(Boolean).map((t) => t.id),
+  );
+  const dupIds = findDuplicates(valid.filter((t) => !claimed.has(t.id)));
   const pool = valid.filter((t) => !dupIds.has(t.id));
 
-  const episodes = findEpisodeCluster(pool);
-  const playAll = findPlayAll(pool, episodes);
   const features = findFeatures(pool.filter((t) => t !== playAll));
 
   const featureOutsideCluster =

@@ -128,6 +128,54 @@ test('two similar-length titles alongside other stuff do not auto-count as tv', 
   assert.notStrictEqual(r.shape, 'tv');
 });
 
+// Real disc, found live: an old, cheaply-authored Pokemon DVD encoded at
+// constant bitrate. 11 real ~20:20 episodes plus a "Play All" title —
+// but because CBR means file size tracks duration, not content, several
+// of the genuinely-different episodes land within ~1% of each other's
+// size. That used to be enough to (wrongly) flag most of them as
+// duplicates of each other before they ever got a chance to form an
+// episode cluster.
+test('CBR-encoded episodes of near-identical size are not mistaken for duplicates', () => {
+  reset();
+  const episodeSizes = [
+    671066112, 663433216, 663529472, 665124864, 664168448,
+    670257152, 662564864, 671737856, 670019584, 672587776, 663001088,
+  ];
+  const episodeDurations = [1221, 1221, 1220, 1220, 1220, 1220, 1219, 1220, 1220, 1220, 1220];
+  const episodeChapters = [4, 3, 3, 4, 3, 3, 4, 3, 3, 4, 4];
+  const titles = episodeSizes.map((sizeBytes, i) => ({
+    id: i,
+    sourceTitleId: i + 2,
+    outputFileName: `t${i}.mkv`,
+    durationSeconds: episodeDurations[i],
+    chapterCount: episodeChapters[i],
+    sizeBytes,
+    name: null,
+    video: { codec: 'MPEG-2', resolution: '720x480', fps: 25 },
+    audio: [{ langCode: 'eng', langName: 'English' }],
+    subtitles: [],
+  }));
+  titles.push({
+    id: 11,
+    sourceTitleId: 16,
+    outputFileName: 't11.mkv',
+    durationSeconds: 13519, // ~ the 11 episodes end to end
+    chapterCount: 30,
+    sizeBytes: 7389833216,
+    name: null,
+    video: { codec: 'MPEG-2', resolution: '720x480', fps: 25 },
+    audio: [{ langCode: 'eng', langName: 'English' }],
+    subtitles: [],
+  });
+
+  const r = analyzeDisc(titles, { name: 'Pokemon Orange Islands Disc 1' }, 'auto');
+
+  assert.strictEqual(r.shape, 'tv');
+  assert.strictEqual(groupIds(r, 'episodes').length, 11);
+  assert.strictEqual(groupIds(r, 'other').length, 1); // just the Play All
+  assert.match(r.perTitle[groupIds(r, 'other')[0]].guess, /Play All/i);
+});
+
 // A title name that's just the disc label stamped on every title tells
 // you nothing about which episode is which — worse than no name at all.
 test('a title name repeated across titles falls back to "Title N"', () => {

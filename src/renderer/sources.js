@@ -40,6 +40,10 @@
     source.video = probe.ok ? probe.video ?? null : null; // for the export merge check
     source.sizeBytes = probe.ok ? probe.sizeBytes ?? null : null;
 
+    if (probe.ok && probe.chapters?.length) {
+      P.setOfficialChapters(project, source.id, probe.chapters.map((c) => c.startSeconds));
+    }
+
     if (source.playableInChromium) {
       const { id } = await api.registerMediaFile(filePath);
       source.directMediaId = id;
@@ -76,7 +80,27 @@
     source.sizeBytes = sizeBytes ?? null;
     Store.touch();
     ensureProxy(source);
+    loadOfficialChapters(source);
     return source;
+  }
+
+  // MakeMKV's disc scan only tells us HOW MANY chapters a title has, not
+  // where they fall — that's only readable off the ripped file itself, so
+  // it happens here, once, in the background (same pattern as the proxy).
+  async function loadOfficialChapters(source) {
+    try {
+      const probe = await api.probeFile(source.filePath);
+      if (probe.ok && probe.chapters?.length) {
+        P.setOfficialChapters(
+          Store.project,
+          source.id,
+          probe.chapters.map((c) => c.startSeconds),
+        );
+        Store.touch();
+      }
+    } catch {
+      /* no chapter data — not fatal, the disc just won't show any marks */
+    }
   }
 
   // One proxy transcode at a time — several disc titles ripped at once

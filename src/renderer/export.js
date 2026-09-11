@@ -35,6 +35,7 @@
         sourceId: clip.sourceId,
         startSeconds: clip.startSeconds,
         endSeconds: clip.endSeconds,
+        chapterOffsets: P.chapterOffsetsForClip(project, clip.id),
       };
     };
 
@@ -238,6 +239,7 @@
           srcPath: c.srcPath,
           startSeconds: c.startSeconds,
           endSeconds: c.endSeconds,
+          chapterOffsets: c.chapterOffsets,
         })),
       })),
       format: choice.format,

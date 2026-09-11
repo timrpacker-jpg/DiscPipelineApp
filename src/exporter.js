@@ -103,12 +103,28 @@ function runFfmpeg(args, { onSeconds, onChild } = {}) {
 
 // --- cutting one clip into a segment -----------------------------
 
-function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath) {
+function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath, chapterMetaPath) {
   const dur = Math.max(0.05, endSeconds - startSeconds);
   const q = QUALITY[quality];
-  const args = ['-ss', String(startSeconds), '-i', srcPath, '-t', String(dur)];
+  const args = ['-ss', String(startSeconds), '-i', srcPath];
+
+  // A second input just for chapter metadata — see buildFfmetadata below.
+  // It has to go here, right after the source's own -i and BEFORE -t:
+  // ffmpeg attaches an input option (-t included) to whichever -i comes
+  // NEXT, not the one before it, so -t placed after this would silently
+  // start limiting the metadata "input" instead of the real cut. Putting
+  // -t after both inputs makes it an output option instead — same result
+  // for a single output, and unambiguous either way.
+  //
+  // Adding this second input also changes ffmpeg's default stream
+  // selection (from "everything in the one input" to "one stream per
+  // type, best input"), so an explicit -map is needed to keep every
+  // audio/subtitle track once there's a second input in the picture.
+  if (chapterMetaPath) args.push('-f', 'ffmetadata', '-i', chapterMetaPath);
+  args.push('-t', String(dur));
 
   if (q.copy) {
+    if (chapterMetaPath) args.push('-map', '0');
     args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
   } else {
     args.push('-map', '0:v:0', '-map', '0:a:0?');
@@ -124,8 +140,69 @@ function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath) {
       '-ac', '2',
     );
   }
+  // Chapters are their own thing in ffmpeg, separate from -map_metadata
+  // (which only covers file/stream tags) — -map_chapters is what actually
+  // points the output's chapter table at the ffmetadata input instead of
+  // whatever chapters the source already had. -map_metadata 0 keeps the
+  // source's own tags flowing through as before.
+  //
+  // This is set EITHER way, not just when there are marks to write: left
+  // unspecified, ffmpeg's default is to copy whatever of the source's own
+  // chapters survive within the cut — which, re-based to a five-minute
+  // clip pulled from a two-hour film, is a stray "Chapter 5" pointing at
+  // nothing in particular. Worse than no chapters at all, so a clip with
+  // nothing to say explicitly gets none.
+  if (chapterMetaPath) args.push('-map_metadata', '0', '-map_chapters', '1');
+  else args.push('-map_chapters', '-1');
   args.push(segPath);
   return { args, dur };
+}
+
+// --- chapters ------------------------------------------------
+//
+// Each clip in a job carries `chapterOffsets` — seconds into THAT clip
+// (already computed in the renderer from the project's source chapters,
+// see src/renderer/project.js chapterOffsetsForClip) where a chapter
+// should start. Concatenated jobs need those offsets shifted by a running
+// total across every earlier clip in the job.
+
+function jobChapterMarks(job) {
+  const marks = [];
+  let offset = 0;
+  for (const clip of job.clips) {
+    for (const rel of clip.chapterOffsets ?? []) marks.push(offset + rel);
+    offset += Math.max(0.05, clip.endSeconds - clip.startSeconds);
+  }
+  return marks;
+}
+
+// ffmpeg's ffmetadata chapter format needs a start AND end per chapter —
+// end of one is the start of the next, and the last one runs to the end
+// of the file.
+function buildFfmetadata(marks, totalDurationSeconds) {
+  const bounds = [0, ...marks, totalDurationSeconds];
+  let text = ';FFMETADATA1\n';
+  for (let i = 0; i < bounds.length - 1; i++) {
+    text +=
+      `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${Math.round(bounds[i] * 1000)}\n` +
+      `END=${Math.round(bounds[i + 1] * 1000)}\ntitle=Chapter ${i + 1}\n`;
+  }
+  return text;
+}
+
+// Writes the metadata file for a job's chapters, or returns null if the
+// job has none (no point forcing a single spurious "Chapter 1" spanning
+// the whole file).
+async function writeChapterMeta(job, tmpDir) {
+  const marks = jobChapterMarks(job);
+  if (!marks.length) return null;
+  const total = job.clips.reduce(
+    (s, c) => s + Math.max(0.05, c.endSeconds - c.startSeconds),
+    0,
+  );
+  const metaPath = path.join(tmpDir, `chapters-${crypto.randomUUID()}.txt`);
+  await fsp.writeFile(metaPath, buildFfmetadata(marks, total), 'utf8');
+  return metaPath;
 }
 
 // --- the export -------------------------------------------------
@@ -167,10 +244,11 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
 
     for (const job of withPaths) {
       if (cancelled) throw cancelError();
+      const chapterMetaPath = await writeChapterMeta(job, tmpDir);
 
       // one clip -> cut straight to the output
       if (job.clips.length === 1) {
-        const { args, dur } = cutArgs(job.clips[0], quality, job.outPath);
+        const { args, dur } = cutArgs(job.clips[0], quality, job.outPath, chapterMetaPath);
         await runFfmpeg(args, {
           onChild: (c) => (currentChild = c),
           onSeconds: (s) => report(Math.min(s, dur)),
@@ -180,7 +258,9 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
         continue;
       }
 
-      // multiple clips -> cut each to a segment, then concat
+      // multiple clips -> cut each to a segment, then concat. Chapters
+      // apply once, to the final concatenated file, not the segments —
+      // each segment's own chapter table would only confuse the concat.
       const segPaths = [];
       for (let i = 0; i < job.clips.length; i++) {
         if (cancelled) throw cancelError();
@@ -201,10 +281,20 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
         segPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'),
         'utf8',
       );
-      await runFfmpeg(
-        ['-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', job.outPath],
-        { onChild: (c) => (currentChild = c) },
-      );
+      const concatArgs = ['-f', 'concat', '-safe', '0', '-i', listPath];
+      if (chapterMetaPath) {
+        concatArgs.push(
+          '-f', 'ffmetadata', '-i', chapterMetaPath,
+          '-map', '0', '-map_metadata', '0', '-map_chapters', '1',
+        );
+      } else {
+        // The segments are never cut with chapters of their own (chapters
+        // for a merged job apply once, here, to the whole thing) — but
+        // make the "none" case explicit rather than relying on that.
+        concatArgs.push('-map_chapters', '-1');
+      }
+      concatArgs.push('-c', 'copy', job.outPath);
+      await runFfmpeg(concatArgs, { onChild: (c) => (currentChild = c) });
       files.push(job.outPath);
     }
 

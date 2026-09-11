@@ -26,7 +26,9 @@
     'ripped',
     'error',
   ];
+  let currentSubstate = null;
   function showState(name) {
+    currentSubstate = name;
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
 
@@ -313,25 +315,54 @@
   // A fast, OS-level "is there a disc in the drive" check. This is the
   // ONLY thing that runs automatically — actually reading the disc with
   // MakeMKV (scan(), below) happens only when the user clicks Access Disc.
-  async function checkPresence() {
-    showState('checking');
-
+  async function readPresence() {
     const [presence, makemkvInfo] = await Promise.all([
       api.checkDiscPresence(),
       api.locateMakemkv().catch(() => ({ path: null })),
     ]);
-    const makemkvMissing = !makemkvInfo?.path;
+    return { presence, makemkvMissing: !makemkvInfo?.path };
+  }
 
+  function applyPresence({ presence, makemkvMissing }) {
     if (!presence.hasDisc) {
       $('banner-setup-nodisc').hidden = !makemkvMissing;
-      return showState('no-disc');
+      if (currentSubstate !== 'no-disc') showState('no-disc');
+      return;
     }
-
     discDevice = presence.device ?? null;
     $('detected-title').textContent = presence.discName || 'Disc detected';
     $('banner-setup-detected').hidden = !makemkvMissing;
-    showState('detected');
+    if (currentSubstate !== 'detected') showState('detected');
   }
+
+  // User-facing: "Check again", first load, etc. — shows a brief spinner.
+  async function checkPresence() {
+    showState('checking');
+    applyPresence(await readPresence());
+  }
+
+  // Runs quietly every couple of seconds so inserting or ejecting a disc
+  // while the app just sits there is picked up on its own — no click
+  // needed. Only does anything while the Rip screen is actually showing
+  // the no-disc/detected waiting screens; a no-op (no OS call at all)
+  // everywhere else, including mid-scan or mid-rip.
+  let pollBusy = false;
+  setInterval(async () => {
+    if (pollBusy) return;
+    if (window.Router.current !== 'rip') return;
+    const startedIn = currentSubstate;
+    if (startedIn !== 'no-disc' && startedIn !== 'detected') return;
+    pollBusy = true;
+    try {
+      const result = await readPresence();
+      // Only act if nothing else moved the screen on while this was in
+      // flight (e.g. the user clicked Access Disc) — a stale poll result
+      // must never yank the screen back mid-scan.
+      if (currentSubstate === startedIn) applyPresence(result);
+    } finally {
+      pollBusy = false;
+    }
+  }, 2000);
 
   // --- scanning -----------------------------------------------
   async function refreshWorkingDir() {

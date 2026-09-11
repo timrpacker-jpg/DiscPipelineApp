@@ -951,6 +951,38 @@ body {
 .tool-btn.danger {
   color: #ff3b30;
 }
+.tool-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tool-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tool-btn:disabled:hover {
+  background: var(--bg);
+}
+
+/* chapter marks — thin dotted lines. Official (from the disc) are neutral;
+   user-added ones are accent-colored and removable (right-click). */
+.chapter-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dotted rgba(0, 0, 0, 0.3);
+  z-index: 3;
+  pointer-events: none;
+}
+.chapter-mark.user {
+  border-left-color: var(--accent);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.chapter-mark.output {
+  top: 6px;
+  bottom: 6px;
+}
 
 /* the timeline row — overflow hidden so handles stay inside it */
 .timeline {

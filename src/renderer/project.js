@@ -68,6 +68,7 @@
       durationSeconds,
       fps: fps ?? null,
       disc: disc ?? null, // provenance for disc rips (volume label, title id)
+      chapters: [], // { id, timeSeconds, kind: 'official' | 'user' } — filled in async
       addedAt: new Date().toISOString(),
     };
     project.sources.push(source);
@@ -78,6 +79,7 @@
       startSeconds: 0,
       endSeconds: durationSeconds,
       order: project.clips.length,
+      ignoreChapters: false,
     };
     project.clips.push(clip);
 
@@ -166,6 +168,7 @@
       startSeconds: atSeconds,
       endSeconds: clip.endSeconds,
       order: clip.order + 0.5, // normalizeOrder turns this into a real slot
+      ignoreChapters: clip.ignoreChapters,
     };
     clip.endSeconds = atSeconds;
     project.clips.push(tail);
@@ -262,6 +265,91 @@
 
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+  // --- chapters --------------------------------------------
+  // A source's chapters: 'official' ones read off the file itself (the
+  // disc's own PGC/playlist chapter breaks, via ffprobe once ripped), and
+  // 'user' ones dropped at the playhead in Trim. Both live in the same
+  // list and are drawn the same way — see disc-classify's episode-count
+  // signal for the other half of "chapters" in this app.
+
+  /**
+   * Replace a source's official chapters with a fresh read from the file
+   * (marks right at the very start/end are dropped — nothing to usefully
+   * split there). User-added chapters are left untouched.
+   */
+  function setOfficialChapters(project, sourceId, timesSeconds) {
+    const source = sourceById(project, sourceId);
+    if (!source) return;
+    const dur = source.durationSeconds ?? Infinity;
+    const official = (timesSeconds ?? [])
+      .filter((t) => t > 0.25 && t < dur - 0.25)
+      .map((t) => ({ id: newId(), timeSeconds: t, kind: 'official' }));
+    const user = (source.chapters ?? []).filter((c) => c.kind === 'user');
+    source.chapters = [...official, ...user].sort(
+      (a, b) => a.timeSeconds - b.timeSeconds,
+    );
+  }
+
+  /** Drop a user chapter mark at `timeSeconds` (source-relative). */
+  function addUserChapter(project, sourceId, timeSeconds) {
+    const source = sourceById(project, sourceId);
+    if (!source) return null;
+    const chapter = { id: newId(), timeSeconds, kind: 'user' };
+    source.chapters = [...(source.chapters ?? []), chapter].sort(
+      (a, b) => a.timeSeconds - b.timeSeconds,
+    );
+    return chapter;
+  }
+
+  function removeChapter(project, sourceId, chapterId) {
+    const source = sourceById(project, sourceId);
+    if (!source) return;
+    source.chapters = (source.chapters ?? []).filter((c) => c.id !== chapterId);
+  }
+
+  function toggleIgnoreChapters(project, clipId) {
+    const clip = clipById(project, clipId);
+    if (!clip) return;
+    clip.ignoreChapters = !clip.ignoreChapters;
+  }
+
+  /**
+   * Chapter marks in OUTPUT (sequence) time — what would actually land in
+   * the exported file, across every clip, in play order. A clip flagged
+   * "ignore chapters" contributes none, even if its source has some.
+   */
+  function outputChapterMarks(project) {
+    const marks = [];
+    for (const clip of orderedClips(project)) {
+      if (clip.ignoreChapters) continue;
+      const source = sourceById(project, clip.sourceId);
+      for (const ch of source?.chapters ?? []) {
+        if (ch.timeSeconds > clip.startSeconds && ch.timeSeconds < clip.endSeconds) {
+          marks.push({
+            seconds:
+              sequenceStartOf(project, clip.id) + (ch.timeSeconds - clip.startSeconds),
+          });
+        }
+      }
+    }
+    return marks.sort((a, b) => a.seconds - b.seconds);
+  }
+
+  /**
+   * That same set of marks, but for ONE clip only and expressed relative
+   * to the clip's own start (0-based) — what the exporter needs to burn
+   * chapters into that clip's cut, or into its slice of a merged file.
+   */
+  function chapterOffsetsForClip(project, clipId) {
+    const clip = clipById(project, clipId);
+    if (!clip || clip.ignoreChapters) return [];
+    const source = sourceById(project, clip.sourceId);
+    return (source?.chapters ?? [])
+      .filter((c) => c.timeSeconds > clip.startSeconds && c.timeSeconds < clip.endSeconds)
+      .map((c) => c.timeSeconds - clip.startSeconds)
+      .sort((a, b) => a - b);
+  }
+
   window.Project = {
     createProject,
     addSource,
@@ -281,5 +369,11 @@
     sequenceStartOf,
     clipAtSequenceTime,
     MIN_CLIP_SECONDS,
+    setOfficialChapters,
+    addUserChapter,
+    removeChapter,
+    toggleIgnoreChapters,
+    outputChapterMarks,
+    chapterOffsetsForClip,
   };
 })();
