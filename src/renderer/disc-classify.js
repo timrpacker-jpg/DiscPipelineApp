@@ -40,14 +40,38 @@ const titleNumber = (t) => t.sourceTitleId ?? t.id + 1;
 const byId = (titles, id) => titles.find((t) => t.id === id) ?? null;
 
 // The disc rarely names its titles; when it doesn't, fall back to the same
-// "Title 3" label MakeMKV's own window shows.
-function labelFor(t) {
+// "Title 3" label MakeMKV's own window shows. Some authoring tools stamp
+// every title with the disc's own name (so two different episodes both
+// come back "STUDIO 60 DISC 1") — that's just as useless as no name, so
+// treat a name shared by more than one title, or identical to the volume
+// label, the same as having none.
+function labelFor(t, ctx) {
   const raw = String(t.name ?? '').trim();
+  const sameAsVolume =
+    ctx?.disc?.volumeLabel &&
+    raw.toUpperCase() === String(ctx.disc.volumeLabel).trim().toUpperCase();
   const looksReal =
     raw &&
+    !sameAsVolume &&
+    !ctx?.repeatedNameIds?.has(t.id) &&
     !/^title[_\s]?\d+$/i.test(raw) &&
     !/\.(mkv|mpls|m2ts|vob|ifo)$/i.test(raw);
   return looksReal ? raw : `Title ${titleNumber(t)}`;
+}
+
+// ids of titles whose `name` is shared with at least one other title.
+function findRepeatedNames(titles) {
+  const counts = new Map();
+  for (const t of titles) {
+    const raw = String(t.name ?? '').trim();
+    if (raw) counts.set(raw, (counts.get(raw) ?? 0) + 1);
+  }
+  const repeated = new Set();
+  for (const t of titles) {
+    const raw = String(t.name ?? '').trim();
+    if (raw && counts.get(raw) > 1) repeated.add(t.id);
+  }
+  return repeated;
 }
 
 // Two titles that run the same length, take the same space and carry the
@@ -77,7 +101,10 @@ function findDuplicates(titles) {
 }
 
 // The largest set of episode-length titles that are all within CLUSTER_SPREAD
-// of each other. 3+ is a show; fewer is just a couple of long extras.
+// of each other. 3+ is a show; fewer is just a couple of long extras — with
+// one exception: plenty of TV DVDs put only two episodes on a disc side, and
+// if that pair is the *entire* disc (nothing else to weigh it against) and
+// both are comfortably under an hour, there's nothing else it could be.
 function findEpisodeCluster(pool) {
   const cand = pool
     .filter((t) => dur(t) >= EPISODE_MIN && dur(t) <= EPISODE_MAX)
@@ -88,7 +115,11 @@ function findEpisodeCluster(pool) {
     while (j < cand.length && dur(cand[j]) <= dur(cand[i]) * CLUSTER_SPREAD) j++;
     if (j - i > best.length) best = cand.slice(i, j);
   }
-  return best.length >= 3
+  const wholeDiscPair =
+    best.length === 2 &&
+    pool.length === 2 &&
+    Math.max(...best.map(dur)) <= 60 * MIN;
+  return best.length >= 3 || wholeDiscPair
     ? best.slice().sort((a, b) => titleNumber(a) - titleNumber(b))
     : null;
 }
@@ -167,7 +198,7 @@ function buildFilm(ctx) {
   const otherIds = [];
 
   for (const t of titles) {
-    const label = labelFor(t);
+    const label = labelFor(t, ctx);
     if (t === feature || t === second) {
       const tag = second ? (t === feature ? ' (1 of 2)' : ' (2 of 2)') : '';
       let guess = `Longest title — probably the main feature${tag}`;
@@ -247,7 +278,7 @@ function buildTv(ctx) {
   const otherIds = [];
 
   for (const t of titles) {
-    const label = labelFor(t);
+    const label = labelFor(t, ctx);
     if (episodes.includes(t)) {
       perTitle[t.id] = {
         label,
@@ -315,7 +346,7 @@ function buildManual(ctx) {
   const perTitle = {};
   for (const t of titles) {
     perTitle[t.id] = {
-      label: labelFor(t),
+      label: labelFor(t, ctx),
       guess: looseGuess(t, ctx),
       suggestedName: t === longest ? discName : '',
       checkedByDefault: t === longest,
@@ -356,7 +387,18 @@ function analyzeDisc(titles, disc, mode = 'auto') {
   else if (features) shape = 'film';
   else shape = 'unclear';
 
-  const ctx = { titles: valid, pool, dupIds, episodes, playAll, features, disc, shape };
+  const repeatedNameIds = findRepeatedNames(valid);
+  const ctx = {
+    titles: valid,
+    pool,
+    dupIds,
+    episodes,
+    playAll,
+    features,
+    disc,
+    shape,
+    repeatedNameIds,
+  };
 
   const effective =
     mode === 'auto' ? (shape === 'unclear' ? 'manual' : shape) : mode;

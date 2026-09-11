@@ -96,6 +96,51 @@ test('tv disc: six ~44m episodes classify as a show, in disc order', () => {
   eps.forEach((id) => assert.strictEqual(r.perTitle[id].checkedByDefault, true));
 });
 
+// Real disc, found live: a Studio 60 season-1 DVD side with only two
+// episodes on it (MakeMKV surfaced exactly 2 titles, nothing else).
+test('tv disc: two episodes and nothing else on the whole disc still reads as tv', () => {
+  reset();
+  const titles = [
+    title(45.68, { sourceTitleId: 8, chapters: 6 }),
+    title(42.9, { sourceTitleId: 9, chapters: 6 }),
+  ];
+  const r = analyzeDisc(titles, { name: 'Studio 60 Season1 D1' }, 'auto');
+
+  assert.strictEqual(r.shape, 'tv');
+  assert.deepStrictEqual(groupIds(r, 'episodes'), [0, 1]);
+  assert.strictEqual(r.perTitle[0].suggestedName, 'Studio 60 Season1 D1 — Episode 1');
+  assert.strictEqual(r.perTitle[1].checkedByDefault, true);
+});
+
+test('two similar-length titles alongside other stuff do not auto-count as tv', () => {
+  reset();
+  // Same two durations as above, but this time they're not the whole
+  // disc — a real feature-length title and a short extra sit alongside
+  // them, so the "it's obviously the only two things here" exception
+  // must not fire.
+  const titles = [
+    title(45.68, { chapters: 6 }),
+    title(42.9, { chapters: 6 }),
+    title(95, { chapters: 20 }),
+    title(3),
+  ];
+  const r = analyzeDisc(titles, { name: 'Mixed Disc' }, 'auto');
+  assert.notStrictEqual(r.shape, 'tv');
+});
+
+// A title name that's just the disc label stamped on every title tells
+// you nothing about which episode is which — worse than no name at all.
+test('a title name repeated across titles falls back to "Title N"', () => {
+  reset();
+  const titles = [
+    title(45.68, { chapters: 6, name: 'STUDIO 60 DISC 1' }),
+    title(42.9, { chapters: 6, name: 'STUDIO 60 DISC 1' }),
+  ];
+  const r = analyzeDisc(titles, { name: 'Studio 60 Season1 D1' }, 'auto');
+  assert.strictEqual(r.perTitle[0].label, `Title ${titles[0].sourceTitleId}`);
+  assert.strictEqual(r.perTitle[1].label, `Title ${titles[1].sourceTitleId}`);
+});
+
 test('tv disc: a Play All title is detected and left unticked', () => {
   reset();
   const titles = [

@@ -10,6 +10,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('discPipeline', {
   // disc
   scanDisc: (discIndex = 0) => ipcRenderer.invoke('disc:scan', discIndex),
+  checkDiscPresence: () => ipcRenderer.invoke('disc:presence'),
   ejectDisc: (device) => ipcRenderer.invoke('disc:eject', device),
   locateMakemkv: () => ipcRenderer.invoke('makemkv:locate'),
   openMakemkvDownloadPage: () => ipcRenderer.invoke('makemkv:openDownloadPage'),

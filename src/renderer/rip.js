@@ -16,7 +16,16 @@
   const $ = (id) => document.getElementById(id);
   const sub = (name) => screen.querySelector(`.substate[data-substate="${name}"]`);
 
-  const SUBSTATES = ['scanning', 'no-disc', 'disc', 'ripping', 'ripped', 'error'];
+  const SUBSTATES = [
+    'checking',
+    'no-disc',
+    'detected',
+    'scanning',
+    'disc',
+    'ripping',
+    'ripped',
+    'error',
+  ];
   function showState(name) {
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
@@ -300,6 +309,30 @@
     if (btn) setMode(btn.dataset.mode);
   });
 
+  // --- presence check --------------------------------------------
+  // A fast, OS-level "is there a disc in the drive" check. This is the
+  // ONLY thing that runs automatically — actually reading the disc with
+  // MakeMKV (scan(), below) happens only when the user clicks Access Disc.
+  async function checkPresence() {
+    showState('checking');
+
+    const [presence, makemkvInfo] = await Promise.all([
+      api.checkDiscPresence(),
+      api.locateMakemkv().catch(() => ({ path: null })),
+    ]);
+    const makemkvMissing = !makemkvInfo?.path;
+
+    if (!presence.hasDisc) {
+      $('banner-setup-nodisc').hidden = !makemkvMissing;
+      return showState('no-disc');
+    }
+
+    discDevice = presence.device ?? null;
+    $('detected-title').textContent = presence.discName || 'Disc detected';
+    $('banner-setup-detected').hidden = !makemkvMissing;
+    showState('detected');
+  }
+
   // --- scanning -----------------------------------------------
   async function refreshWorkingDir() {
     try {
@@ -485,8 +518,9 @@
       btn.disabled = false;
       btn.textContent = label;
     }
-    // The tray's open now — reflect that by rescanning (lands on no-disc).
-    scan();
+    // The tray's open now — reflect that with the quick presence check,
+    // not a full re-access.
+    checkPresence();
   }
 
   // --- "I don't have a disc — work with files I already have" ------
@@ -532,17 +566,18 @@
   }
 
   // --- wiring -----------------------------------------------
-  $('btn-rescan').addEventListener('click', scan);
+  $('btn-rescan').addEventListener('click', checkPresence);
   $('btn-retry').addEventListener('click', scan);
   $('btn-rip').addEventListener('click', startRip);
-  $('btn-rip-another').addEventListener('click', scan);
+  $('btn-rip-another').addEventListener('click', checkPresence);
+  $('btn-access-disc').addEventListener('click', scan);
   $('btn-cancel-rip').addEventListener('click', async () => {
     await api.cancelRip();
     showState('disc');
   });
-  $('btn-install-helper').addEventListener('click', () =>
-    api.openMakemkvDownloadPage(),
-  );
+  for (const id of ['btn-install-helper', 'btn-install-helper-nodisc', 'btn-install-helper-detected']) {
+    $(id).addEventListener('click', () => api.openMakemkvDownloadPage());
+  }
   $('btn-advanced').addEventListener('click', async () => {
     const panel = $('advanced-panel');
     const opening = panel.hidden;
@@ -560,14 +595,18 @@
   $('btn-use-files').addEventListener('click', addExistingFiles);
   $('btn-eject').addEventListener('click', (e) => ejectDisc(e.currentTarget));
   $('btn-eject-2').addEventListener('click', (e) => ejectDisc(e.currentTarget));
+  $('btn-eject-detected').addEventListener('click', (e) => ejectDisc(e.currentTarget));
 
   // --- register with the router --------------------------------
-  let scannedOnce = false;
+  // The app never touches the drive on its own — checkPresence() is a
+  // fast OS-level check, not a MakeMKV read. Accessing the disc itself
+  // only happens when the user clicks Access Disc.
+  let checkedOnce = false;
   window.Router.register('rip', {
     onShow: () => {
-      if (!scannedOnce) {
-        scannedOnce = true;
-        scan();
+      if (!checkedOnce) {
+        checkedOnce = true;
+        checkPresence();
       }
     },
   });

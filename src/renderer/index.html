@@ -16,8 +16,9 @@
     <!-- =================== RIP =================== -->
     <section class="screen" data-screen="rip">
       <div class="stage">
-        <!-- STATE: scanning the drive -->
-        <div class="substate" data-substate="scanning">
+        <!-- STATE: quick, OS-level check for a disc in the drive — no
+             MakeMKV, nothing read off the disc itself -->
+        <div class="substate" data-substate="checking">
           <div class="card">
             <div class="disc-art spinning">
               <svg viewBox="0 0 24 24" fill="none">
@@ -25,8 +26,7 @@
                 <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
               </svg>
             </div>
-            <div class="movie-title">Reading disc…</div>
-            <div class="state-note">This usually takes a minute or two.</div>
+            <div class="movie-title">Checking the drive…</div>
           </div>
         </div>
 
@@ -55,9 +55,63 @@
               </button>
             </div>
           </div>
+
+          <!-- amber setup banner — shown only if MakeMKV is missing -->
+          <div class="banner amber" id="banner-setup-nodisc" hidden>
+            <div class="banner-icon">🔧</div>
+            <div class="banner-text">
+              <b>One-time setup needed.</b> Ripping needs a small free helper
+              tool installed first.
+            </div>
+            <button class="banner-btn" id="btn-install-helper-nodisc">Install</button>
+          </div>
         </div>
 
-        <!-- STATE: disc found -->
+        <!-- STATE: a disc is in the drive, but the app hasn't touched it
+             yet — accessing it is the slow step (MakeMKV has to read the
+             disc), so it only happens when asked -->
+        <div class="substate" data-substate="detected" hidden>
+          <div class="card">
+            <div class="disc-art">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title" id="detected-title">Disc detected</div>
+            <div class="movie-meta" id="detected-meta">
+              A disc is in the drive — access it to see what's on it.
+            </div>
+            <button class="btn-primary" id="btn-access-disc">Access Disc</button>
+            <button class="link-btn subtle" id="btn-eject-detected">⏏ Eject disc</button>
+          </div>
+
+          <!-- amber setup banner — shown only if MakeMKV is missing -->
+          <div class="banner amber" id="banner-setup-detected" hidden>
+            <div class="banner-icon">🔧</div>
+            <div class="banner-text">
+              <b>One-time setup needed.</b> Accessing a disc needs a small
+              free helper tool installed first.
+            </div>
+            <button class="banner-btn" id="btn-install-helper-detected">Install</button>
+          </div>
+        </div>
+
+        <!-- STATE: reading the disc with MakeMKV (the slow step) -->
+        <div class="substate" data-substate="scanning" hidden>
+          <div class="card">
+            <div class="disc-art spinning">
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="#f5f5f7" stroke-width="1.4" />
+                <circle cx="12" cy="12" r="2.4" fill="#f5f5f7" />
+              </svg>
+            </div>
+            <div class="movie-title">Reading disc…</div>
+            <div class="state-note">This usually takes a minute or two.</div>
+          </div>
+        </div>
+
+        <!-- STATE: disc scanned, showing its titles -->
         <div class="substate" data-substate="disc" hidden>
           <div class="card disc-card">
             <div class="disc-art">

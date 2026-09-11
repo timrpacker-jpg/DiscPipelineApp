@@ -197,6 +197,60 @@ ipcMain.handle('disc:scan', async (_event, discIndex = 0) =>
 );
 ipcMain.handle('makemkv:locate', async () => ({ path: makemkv.findMakemkvcon() }));
 
+// A fast, OS-level "is there a disc in the drive" check — no MakeMKV, no
+// reading the disc itself. The app never touches the drive on its own;
+// this is what lets it show "a disc is here, want to access it?" instead
+// of launching straight into a multi-minute MakeMKV read.
+function runFor(cmd, args, timeout = 8000) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout }, (err, stdout) => resolve({ err, stdout: stdout ?? '' }));
+  });
+}
+
+async function checkDiscPresence() {
+  if (process.platform === 'win32') {
+    const { err, stdout } = await runFor('powershell', [
+      '-NoProfile',
+      '-Command',
+      'Get-CimInstance Win32_CDROMDrive | Select-Object Drive,MediaLoaded,VolumeName | ConvertTo-Json -Compress',
+    ]);
+    if (err) return { hasDisc: false, device: null, volumeLabel: null };
+    let rows = [];
+    try {
+      const parsed = JSON.parse(stdout || '[]');
+      rows = Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      /* no optical drives at all -> empty JSON or blank output */
+    }
+    const loaded = rows.find((r) => r?.MediaLoaded);
+    return {
+      hasDisc: !!loaded,
+      device: loaded?.Drive ?? rows[0]?.Drive ?? null,
+      volumeLabel: loaded?.VolumeName || null,
+    };
+  }
+
+  if (process.platform === 'darwin') {
+    const { err, stdout } = await runFor('drutil', ['status']);
+    if (err) return { hasDisc: false, device: null, volumeLabel: null };
+    const hasDisc = /Type:\s*\S/.test(stdout) && !/no media/i.test(stdout);
+    const name = /Name:\s*(.+)/.exec(stdout)?.[1]?.trim() || null;
+    return { hasDisc, device: null, volumeLabel: name };
+  }
+
+  // Not a target platform — don't block the flow on a check we can't do
+  // reliably; let the user hit Access Disc and find out.
+  return { hasDisc: true, device: null, volumeLabel: null };
+}
+
+ipcMain.handle('disc:presence', async () => {
+  const presence = await checkDiscPresence();
+  return {
+    ...presence,
+    discName: presence.volumeLabel ? makemkv.prettifyLabel(presence.volumeLabel) : null,
+  };
+});
+
 // Eject the optical drive. `device` is the OS device path from a scan
 // ("F:" on Windows). Harmless and instant, so no confirmation.
 ipcMain.handle('disc:eject', async (_event, device) => {
