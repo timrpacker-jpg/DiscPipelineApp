@@ -905,6 +905,22 @@
 
   // --- one place to redraw everything ------------------
   function renderAll() {
+    // Self-heal if the active source got removed out from under this
+    // screen — e.g. Export's "delete ripped files after export" cleanup
+    // runs while Trim isn't even the visible screen. Fall back to another
+    // source if one's left, or the empty state if not, rather than
+    // showing a preview for a source that no longer exists.
+    if (activeSourceId && !P.sourceById(Store.project, activeSourceId)) {
+      const fallback = Store.project?.sources[0];
+      if (fallback) {
+        loadSource(fallback.id);
+        return; // loadSource() re-renders once it's set up
+      }
+      activeSourceId = null;
+      video.removeAttribute('src');
+      video.load();
+    }
+
     updateShell();
     renderSources();
     renderTimeline();

@@ -397,9 +397,22 @@ function sanitizeFolderName(name) {
 /**
  * Rip titles from a disc.
  *
- *   titleSpec  'all', or a MakeMKV title index as a number/string
- *   destDir    folder to write .mkv files into (created if missing)
- *   onProgress ({ percent, currentPercent, task, message }) => void
+ *   titleSpec      'all', or a MakeMKV title index as a number/string
+ *   destDir        folder to write .mkv files into (created if missing)
+ *   expectedFileName  the exact name MakeMKV will give this title's output
+ *                  (from the scan's title.outputFileName), if known. When
+ *                  given, success is "does this file exist" rather than
+ *                  "what's new in the folder" — the latter silently reports
+ *                  zero files when re-ripping into a folder that already
+ *                  has a same-named file from an earlier attempt, since
+ *                  MakeMKV just overwrites it and nothing looks "new".
+ *   desiredFileName  rename the output to this once ripping finishes (the
+ *                  name the user typed or was shown on the Rip screen for
+ *                  this title) — already sanitized and made unique by the
+ *                  caller. MakeMKV always names its own output after the
+ *                  disc/title, so without this the file in Explorer would
+ *                  never match what was typed before ripping.
+ *   onProgress     ({ percent, currentPercent, task, message }) => void
  *
  * Resolves { files: [absolute paths], destDir }. The returned promise has
  * a `.cancel()` you can call to stop the rip.
@@ -409,6 +422,8 @@ function ripTitles({
   titleSpec = 'all',
   destDir,
   makemkvconPath,
+  expectedFileName,
+  desiredFileName,
   onProgress,
 }) {
   let child = null;
@@ -492,11 +507,18 @@ function ripTitles({
         return;
       }
 
-      // Whatever .mkv files appeared while we were running are ours.
-      const files = fs
-        .readdirSync(destDir)
-        .filter((f) => f.toLowerCase().endsWith('.mkv') && !before.has(f))
-        .map((f) => path.join(destDir, f));
+      // Prefer checking for the exact file we know MakeMKV should have
+      // written — robust against re-ripping into a folder that already
+      // has one from a previous attempt (see the doc comment above).
+      // Only fall back to "whatever's new" when we don't know the name.
+      let files = expectedFileName
+        ? (fs.existsSync(path.join(destDir, expectedFileName))
+            ? [path.join(destDir, expectedFileName)]
+            : [])
+        : fs
+            .readdirSync(destDir)
+            .filter((f) => f.toLowerCase().endsWith('.mkv') && !before.has(f))
+            .map((f) => path.join(destDir, f));
 
       if (code !== 0 && files.length === 0) {
         const err = new Error(
@@ -505,6 +527,21 @@ function ripTitles({
         err.code = 'RIP_FAILED';
         reject(err);
         return;
+      }
+
+      // Rename to what was shown on the Rip screen. Best-effort — a file
+      // still momentarily held by an AV scanner or similar shouldn't lose
+      // the rip itself, just keep MakeMKV's original name in that case.
+      if (files.length === 1 && desiredFileName) {
+        const renamedPath = path.join(destDir, desiredFileName);
+        if (files[0] !== renamedPath) {
+          try {
+            fs.renameSync(files[0], renamedPath);
+            files = [renamedPath];
+          } catch {
+            /* keep the original name */
+          }
+        }
       }
 
       resolve({ files, destDir });
@@ -518,6 +555,29 @@ function ripTitles({
   return promise;
 }
 
+// Turns the names shown on the Rip screen into safe, collision-free .mkv
+// filenames — sanitized the same way as a disc's folder name, and
+// disambiguated with "(2)", "(3)"... on the rare chance two titles in one
+// batch would otherwise land on the same name (e.g. two left un-renamed
+// with an identical suggested name). A null/blank entry stays null —
+// ripTitles just keeps MakeMKV's own name for that title.
+function uniqueFileNames(names, count) {
+  const seen = new Map();
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const raw = names?.[i];
+    if (!raw) {
+      out.push(null);
+      continue;
+    }
+    const base = sanitizeFolderName(raw);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    out.push(`${n > 1 ? `${base} (${n})` : base}.mkv`);
+  }
+  return out;
+}
+
 /**
  * Rip a specific set of titles, one after another into the same folder.
  *
@@ -525,7 +585,15 @@ function ripTitles({
  * means one run each. Slightly slower to start each (the drive re-seeks)
  * but it keeps junk titles off the disk entirely.
  *
- *   titleIds   array of MakeMKV title indexes (numbers)
+ *   titleIds        array of MakeMKV title indexes (numbers)
+ *   outputFileNames  parallel array — each title's expected output name
+ *                    (from the scan), if known. See ripTitles' doc comment
+ *                    for why this matters more than it might sound like.
+ *   desiredNames    parallel array — the name shown for each title on the
+ *                   Rip screen (typed or suggested), if any. Sanitized and
+ *                   made unique here, then each title's file is renamed to
+ *                   match once it's ripped — so what you typed pre-rip is
+ *                   what shows up in Explorer, not MakeMKV's own naming.
  *   onProgress ({ ...ripTitles fields, titleIndex, titleTotal, overallPercent })
  *
  * Resolves { files: [...all paths], destDir }. `.cancel()` stops after the
@@ -534,6 +602,8 @@ function ripTitles({
 function ripManyTitles({
   discIndex = 0,
   titleIds,
+  outputFileNames,
+  desiredNames,
   destDir,
   makemkvconPath,
   onProgress,
@@ -543,6 +613,7 @@ function ripManyTitles({
 
   const promise = (async () => {
     const ids = (titleIds ?? []).map(String);
+    const desiredFileNames = uniqueFileNames(desiredNames, ids.length);
     const files = [];
     for (let i = 0; i < ids.length; i++) {
       if (cancelled) {
@@ -555,6 +626,8 @@ function ripManyTitles({
         titleSpec: ids[i],
         destDir,
         makemkvconPath,
+        expectedFileName: outputFileNames?.[i] || null,
+        desiredFileName: desiredFileNames[i],
         onProgress: (p) =>
           onProgress?.({
             ...p,

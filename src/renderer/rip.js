@@ -462,10 +462,24 @@
     $('rip-bar').style.width = '0%';
     $('rip-percent').textContent = '0%';
 
+    // We already know what MakeMKV will name each output (from the scan)
+    // — send it along so a re-rip into a folder that already has these
+    // files doesn't get silently reported as "0 files" (see makemkv.js).
+    const outputFileNames = titleIds.map((id) => titleById(id)?.outputFileName || null);
+
+    // Whatever name is showing for each title right now (typed, or the
+    // suggested placeholder) is what the file should be called once it's
+    // ripped — not MakeMKV's own naming. See makemkv.js's ripManyTitles.
+    const desiredNames = titleIds.map(
+      (id) => picks.get(id)?.name?.trim() || analysis?.perTitle[id]?.suggestedName || null,
+    );
+
     const result = await api.startRip({
       discIndex: 0,
       discName: lastScan.disc?.name ?? 'Disc',
       titleIds,
+      outputFileNames,
+      desiredNames,
     });
 
     if (!result.ok) {
@@ -623,6 +637,9 @@
   $('btn-change-folder').addEventListener('click', changeWorkingDir);
   $('btn-adv-reveal').addEventListener('click', () => api.revealWorkingDir());
   $('btn-continue-trim').addEventListener('click', continueToTrim);
+  $('btn-reveal-rip').addEventListener('click', () => {
+    if (ripResult?.destDir) api.revealRipDestDir(ripResult.destDir);
+  });
   $('btn-use-files').addEventListener('click', addExistingFiles);
   $('btn-eject').addEventListener('click', (e) => ejectDisc(e.currentTarget));
   $('btn-eject-2').addEventListener('click', (e) => ejectDisc(e.currentTarget));

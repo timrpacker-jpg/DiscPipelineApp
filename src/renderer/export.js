@@ -17,7 +17,7 @@
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
 
-  const choice = { format: 'mkv', quality: 'high' };
+  const choice = { format: 'mkv', quality: 'high', cleanupSources: false };
   let exportDir = null;
   let freeBytes = null;
 
@@ -201,6 +201,12 @@
     }
   }
 
+  $('toggle-cleanup').addEventListener('click', () => {
+    choice.cleanupSources = !choice.cleanupSources;
+    $('toggle-cleanup').classList.toggle('on', choice.cleanupSources);
+    $('toggle-cleanup').setAttribute('aria-checked', String(choice.cleanupSources));
+  });
+
   $('btn-change-export-dir').addEventListener('click', async () => {
     const r = await api.chooseExportDir();
     if (r.canceled) return;
@@ -253,10 +259,43 @@
     }
 
     const n = result.files.length;
-    $('done-sub').textContent =
-      `${n} file${n === 1 ? '' : 's'} saved to ${folderName(result.destDir)}`;
+    let doneText = `${n} file${n === 1 ? '' : 's'} saved to ${folderName(result.destDir)}`;
+
+    if (choice.cleanupSources) {
+      const removedCount = await cleanupRippedSources();
+      if (removedCount != null) {
+        doneText += ` · ${removedCount} ripped file${removedCount === 1 ? '' : 's'} removed`;
+      }
+    }
+
+    $('done-sub').textContent = doneText;
     showState('done');
   });
+
+  // Deletes the original ripped file for every disc-sourced source in the
+  // project (every clip just got exported, per-segment or merged — either
+  // way nothing in the current project still needs the raw rip), then
+  // drops those sources so Trim doesn't show dead cards pointing at files
+  // that no longer exist. Never touches a source added via "Add Video
+  // Files" — those are the user's own, not something this app produced.
+  // Returns how many were actually removed, or null if none applied.
+  async function cleanupRippedSources() {
+    const project = Store.project;
+    const ripped = project.sources.filter((s) => s.kind === 'disc' && s.filePath);
+    if (!ripped.length) return null;
+
+    const { failed } = await api.deleteFiles(ripped.map((s) => s.filePath));
+    const failedPaths = new Set((failed ?? []).map((f) => f.path));
+
+    let removed = 0;
+    for (const source of ripped) {
+      if (failedPaths.has(source.filePath)) continue;
+      P.removeSource(project, source.id);
+      removed++;
+    }
+    Store.touch();
+    return removed;
+  }
 
   $('btn-cancel-export').addEventListener('click', async () => {
     await api.cancelExport();

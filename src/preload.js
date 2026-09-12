@@ -25,10 +25,12 @@ contextBridge.exposeInMainWorld('discPipeline', {
   // ripping
   startRip: (opts) => ipcRenderer.invoke('rip:start', opts),
   cancelRip: () => ipcRenderer.invoke('rip:cancel'),
+  revealRipDestDir: (destDir) => ipcRenderer.invoke('rip:revealDestDir', destDir),
 
   // adding existing files
   pickVideoFiles: () => ipcRenderer.invoke('files:pickVideos'),
   registerMediaFile: (filePath) => ipcRenderer.invoke('media:registerFile', filePath),
+  deleteFiles: (filePaths) => ipcRenderer.invoke('files:deleteMany', filePaths),
 
   // probing + preview proxy
   probeFile: (filePath) => ipcRenderer.invoke('probe:file', filePath),

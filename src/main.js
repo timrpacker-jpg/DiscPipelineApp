@@ -321,7 +321,7 @@ ipcMain.handle('settings:revealWorkingDir', async () => {
 
 ipcMain.handle(
   'rip:start',
-  async (event, { discIndex = 0, discName, titleSpec, titleIds }) => {
+  async (event, { discIndex = 0, discName, titleSpec, titleIds, outputFileNames, desiredNames }) => {
     if (activeRip) {
       return { ok: false, error: { code: 'BUSY', message: 'Already ripping.' } };
     }
@@ -338,6 +338,8 @@ ipcMain.handle(
           ? makemkv.ripManyTitles({
               discIndex,
               titleIds,
+              outputFileNames,
+              desiredNames,
               destDir,
               onProgress: (p) => send('rip:progress', p),
             })
@@ -365,6 +367,12 @@ ipcMain.handle('rip:cancel', async () => {
   return { ok: true };
 });
 
+// Jump straight to a specific rip's output folder — not the whole working
+// directory (which may hold other discs too), just the one just ripped.
+ipcMain.handle('rip:revealDestDir', async (_event, destDir) => {
+  if (destDir) await shell.openPath(destDir);
+});
+
 // --- probing + preview proxy --------------------------------
 
 ipcMain.handle('probe:file', async (_event, filePath) => {
@@ -390,6 +398,23 @@ ipcMain.handle('files:pickVideos', async () => {
   });
   if (result.canceled) return { canceled: true };
   return { canceled: false, filePaths: result.filePaths };
+});
+
+// Best-effort delete of a batch of files — used by Export's optional
+// "delete ripped files after export" cleanup. Never throws on an
+// individual failure (a file still open elsewhere, permissions, already
+// gone) — reports which ones didn't go so the caller can say so, but one
+// stuck file shouldn't stop the rest from being cleaned up.
+ipcMain.handle('files:deleteMany', async (_event, filePaths) => {
+  const failed = [];
+  for (const p of filePaths ?? []) {
+    try {
+      await fsp.rm(p, { force: true });
+    } catch (err) {
+      failed.push({ path: p, message: err.message });
+    }
+  }
+  return { failed };
 });
 
 // Mark an original file as safe for the renderer to stream directly.

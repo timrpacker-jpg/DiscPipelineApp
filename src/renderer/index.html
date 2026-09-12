@@ -223,6 +223,7 @@
             <div class="movie-title" id="ripped-title">Done</div>
             <div class="movie-meta" id="ripped-meta">—</div>
             <button class="btn-primary" id="btn-continue-trim">Continue to Trim</button>
+            <button class="link-btn" id="btn-reveal-rip">Show ripped files</button>
             <div class="link-row">
               <button class="link-btn" id="btn-rip-another">Rip another disc</button>
               <button class="link-btn subtle" id="btn-eject-2">⏏ Eject disc</button>
@@ -420,6 +421,22 @@
                 <div class="dest-path" id="export-dest">—</div>
               </div>
               <button class="dest-change" id="btn-change-export-dir">Change</button>
+            </div>
+
+            <div class="options">
+              <div class="option-row">
+                <div>
+                  <div class="option-label">Delete ripped files after export</div>
+                  <div class="option-sub">Only files this app ripped — anything you added yourself is left alone</div>
+                </div>
+                <button
+                  class="switch"
+                  id="toggle-cleanup"
+                  role="switch"
+                  aria-checked="false"
+                  aria-label="Delete ripped files after export"
+                ></button>
+              </div>
             </div>
 
             <button class="btn-primary" id="btn-export">Export</button>
