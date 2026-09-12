@@ -86,9 +86,12 @@
     return { source, clip };
   }
 
+  // project is null before anything's ever been ripped/added — the Trim
+  // stepper tab is clickable from the very first launch, so these need to
+  // tolerate "no project yet" rather than throwing.
   const sourceById = (project, id) =>
-    project.sources.find((s) => s.id === id) ?? null;
-  const clipById = (project, id) => project.clips.find((c) => c.id === id) ?? null;
+    project?.sources.find((s) => s.id === id) ?? null;
+  const clipById = (project, id) => project?.clips.find((c) => c.id === id) ?? null;
 
   const clipsForSource = (project, sourceId) =>
     project.clips

@@ -17,6 +17,14 @@
     for (const s of SUBSTATES) sub(s).hidden = s !== name;
   }
 
+  // The export itself runs in the main process, independent of whatever
+  // screen the renderer happens to be showing — navigating to Trim and
+  // back doesn't touch it. `phase` is this screen's memory of what's
+  // actually going on, so returning to Export reflects reality (still
+  // running, finished, failed) instead of always resetting to a blank
+  // setup form as if nothing had happened.
+  let phase = 'idle'; // 'idle' | 'exporting' | 'done' | 'error'
+
   const choice = { format: 'mkv', quality: 'high', cleanupSources: false };
   let exportDir = null;
   let freeBytes = null;
@@ -222,6 +230,7 @@
     $('export-percent').textContent = `${percent}%`;
   });
   api.onExportError((e) => {
+    phase = 'error';
     $('export-error-detail').textContent = e.message;
     showState('error');
   });
@@ -230,6 +239,7 @@
     const jobs = buildJobs();
     if (!jobs.length) return;
 
+    phase = 'exporting';
     showState('exporting');
     $('export-bar').style.width = '0%';
     $('export-percent').textContent = '0%';
@@ -253,7 +263,11 @@
     });
 
     if (!result.ok) {
-      if (result.error.code === 'CANCELLED') return showState('setup');
+      if (result.error.code === 'CANCELLED') {
+        phase = 'idle';
+        return showState('setup');
+      }
+      phase = 'error';
       $('export-error-detail').textContent = result.error.message;
       return showState('error');
     }
@@ -268,6 +282,7 @@
       }
     }
 
+    phase = 'done';
     $('done-sub').textContent = doneText;
     showState('done');
   });
@@ -299,16 +314,31 @@
 
   $('btn-cancel-export').addEventListener('click', async () => {
     await api.cancelExport();
+    phase = 'idle';
     showState('setup');
   });
   $('btn-open-folder').addEventListener('click', () => api.revealExportDir());
-  $('btn-export-again').addEventListener('click', () => window.Router.go('trim'));
-  $('btn-export-retry').addEventListener('click', () => showState('setup'));
+  $('btn-export-again').addEventListener('click', () => {
+    phase = 'idle';
+    window.Router.go('trim');
+  });
+  $('btn-export-retry').addEventListener('click', () => {
+    phase = 'idle';
+    showState('setup');
+  });
 
   // --- register -----------------------------------------
   window.Router.register('export', {
     canEnter: () => (Store.project?.clips.length ?? 0) > 0,
     onShow: async () => {
+      // Reflect what's actually happening, not a blank form — an export
+      // keeps running in the main process no matter what this screen
+      // shows, so coming back mid-export (or after it finished/failed
+      // while you were on another screen) should show that, not reset it.
+      if (phase !== 'idle') {
+        showState(phase);
+        return;
+      }
       showState('setup');
       await refreshDir();
       render();

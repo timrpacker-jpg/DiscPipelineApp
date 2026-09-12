@@ -299,10 +299,13 @@
   function renderTimeline() {
     const project = Store.project;
     timelineEl.innerHTML = '';
+    const jumpsEl = $('chapter-jumps');
+    jumpsEl.innerHTML = '';
     playheadEl = null;
+    if (!project || !activeSourceId) return;
     const dur = sourceDuration();
     const clip = selectedClip();
-    if (!project || !activeSourceId || !dur) return;
+    if (!dur) return;
 
     const pctOf = (s) => `${(s / dur) * 100}%`;
 
@@ -334,6 +337,20 @@
         mark.title = 'A chapter mark from the disc';
       }
       timelineEl.appendChild(mark);
+
+      // The clickable triangle underneath — jumps the playhead here.
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = `chapter-jump ${ch.kind}`;
+      jump.style.left = pctOf(ch.timeSeconds);
+      jump.title = `Jump to ${timecode(ch.timeSeconds)}`;
+      jump.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stopSequence();
+        setNudgeTarget({ kind: 'playhead' });
+        seekTo(ch.timeSeconds);
+      });
+      jumpsEl.appendChild(jump);
     }
 
     playheadEl = document.createElement('div');

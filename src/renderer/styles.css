@@ -984,6 +984,33 @@ body {
   bottom: 6px;
 }
 
+/* one small upward-pointing triangle per chapter, sitting just under the
+   timeline — click to jump the playhead straight to that chapter */
+.chapter-jumps {
+  position: relative;
+  height: 8px;
+  margin-top: 3px;
+}
+.chapter-jump {
+  position: absolute;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-bottom: 7px solid rgba(0, 0, 0, 0.32);
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.chapter-jump.user {
+  border-bottom-color: var(--accent);
+}
+.chapter-jump:hover {
+  opacity: 0.65;
+}
+
 /* the timeline row — overflow hidden so handles stay inside it */
 .timeline {
   position: relative;
