@@ -49,7 +49,9 @@
     },
     "mac": {
       "target": "dmg",
-      "category": "public.app-category.video"
-    }
+      "category": "public.app-category.video",
+      "identity": null
+    },
+    "afterSign": "scripts/after-sign-mac.js"
   }
 }
