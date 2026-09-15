@@ -26,6 +26,13 @@
   let scrubbing = false; // true while dragging the playhead
   let trimming = false; // true while dragging a red trim handle
 
+  // The time window the timeline strip is currently showing: the whole
+  // source for a lone, unsplit clip (so its own trimmed edges still show,
+  // draggable back out); exactly the clip's own span once it has siblings
+  // — see renderTimeline() for why that second case shows no margin at
+  // all rather than trying to frame it against anything wider.
+  let viewRange = { from: 0, to: 0 };
+
   // Sequence playback: playing the assembled output straight through,
   // crossing clip boundaries (seamlessly when the next clip is from the
   // same source — the "removed a word, does the cut land" case).
@@ -67,7 +74,6 @@
     const source = P.sourceById(Store.project, sourceId);
     if (!source) return;
     activeSourceId = sourceId;
-    playheadSeconds = 0;
     nudgeTarget = null;
     nudgePopover.hidden = true;
     $('scrub-title').textContent = source.name;
@@ -76,6 +82,12 @@
       const first = P.clipsForSource(Store.project, sourceId)[0];
       Store.project.selectedClipId = first?.id ?? null;
     }
+    // Start of whichever clip ends up selected — not source-time 0, which
+    // can sit outside that clip's view once it's cropped to its own
+    // reclaimable range (e.g. keepSelection jumping straight to a clip
+    // that isn't its source's first).
+    const active = P.clipById(Store.project, Store.project.selectedClipId);
+    playheadSeconds = active?.startSeconds ?? 0;
 
     const url = Sources.mediaUrlFor(source);
     if (url) showVideo(url);
@@ -285,16 +297,26 @@
   // --- rendering: timeline --------------------------------
   //
   // Per-clip view (like an NLE source monitor): the strip shows ONLY the
-  // selected clip — solid, with red handles — sitting in its real position
-  // within the source's full duration. Everything else in that source
-  // (trimmed-off head/tail, and any sibling clips from a Split) is drawn
-  // as hatched "not part of this clip" context. Siblings are not shown as
-  // their own bands — they live in the output track.
+  // selected clip — solid, with red handles. No margin, no hatching, by
+  // default: a freshly-selected clip is just its own span, full stop,
+  // regardless of whether it has siblings or how much room it could
+  // reclaim — that context is either irrelevant (nothing to reclaim) or
+  // actively misleading (an orphaned gap's size has nothing to do with
+  // the clip you're looking at; it just happens to be sitting next to it).
+  //
+  // Hatching is instead a live, transient thing: the moment you actually
+  // drag (or nudge) THIS clip's own handle, its trimmed-off edge shows up
+  // hatched — useful feedback for the adjustment you're mid-way through.
+  // The moment you select a different clip and come back, that's
+  // forgotten; you get the same clean, no-hatching view as any other
+  // fresh selection. See adjustedClipId below.
   //
   // renderTimeline() does a full rebuild, only on structural changes.
   // updatePlayhead() just nudges the playhead and runs every frame.
 
   let playheadEl = null;
+  let lastSelectedClipId = null; // to notice a fresh selection, below
+  let adjustedClipId = null; // set while/after dragging THIS clip's own handle
 
   function renderTimeline() {
     const project = Store.project;
@@ -307,21 +329,36 @@
     const clip = selectedClip();
     if (!dur) return;
 
-    const pctOf = (s) => `${(s / dur) * 100}%`;
+    // A fresh selection (including clicking back onto a clip you'd
+    // previously adjusted) forgets any earlier handle-drag — no residual
+    // hatching carried over from last time.
+    if ((clip?.id ?? null) !== lastSelectedClipId) adjustedClipId = null;
+    lastSelectedClipId = clip?.id ?? null;
+
+    const showTrimContext = !!clip && adjustedClipId === clip.id;
+    viewRange = clip
+      ? showTrimContext
+        ? P.reclaimableRange(project, clip.id) ?? { from: 0, to: dur }
+        : { from: clip.startSeconds, to: clip.endSeconds }
+      : { from: 0, to: dur };
+    const { from: viewFrom, to: viewTo } = viewRange;
+    const pctOf = (s) => `${((s - viewFrom) / (viewTo - viewFrom)) * 100}%`;
 
     if (clip) {
-      if (clip.startSeconds > 0) addSeg('context', 0, clip.startSeconds);
+      if (clip.startSeconds > viewFrom) addSeg('context', viewFrom, clip.startSeconds);
       addSeg('kept selected', clip.startSeconds, clip.endSeconds, clip);
-      if (clip.endSeconds < dur) addSeg('context', clip.endSeconds, dur);
+      if (clip.endSeconds < viewTo) addSeg('context', clip.endSeconds, viewTo);
     } else {
       // source with no clips left (everything deleted)
       addSeg('context', 0, dur);
     }
 
-    // Chapter marks — the source's own chapters, drawn across the whole
-    // strip (context included), not just the currently kept clip.
+    // Chapter marks — the source's own chapters, but only the ones inside
+    // the current view: one sitting in a sibling's territory isn't
+    // reachable from here, so it's not shown here either (see above).
     const source = P.sourceById(project, activeSourceId);
     for (const ch of source?.chapters ?? []) {
+      if (ch.timeSeconds < viewFrom || ch.timeSeconds > viewTo) continue;
       const mark = document.createElement('div');
       mark.className = `chapter-mark ${ch.kind}`;
       mark.style.left = pctOf(ch.timeSeconds);
@@ -363,7 +400,7 @@
       const seg = document.createElement('div');
       seg.className = `seg ${cls}`;
       seg.style.left = pctOf(from);
-      seg.style.width = pctOf(to - from);
+      seg.style.width = `${((to - from) / (viewTo - viewFrom)) * 100}%`;
       if (clipForHandles) {
         seg.dataset.clipId = clipForHandles.id;
         for (const edge of ['start', 'end']) {
@@ -382,9 +419,10 @@
   // playhead doesn't wait on (or depend on) the video succeeding.
   function updatePlayhead() {
     if (!playheadEl) return;
-    const dur = sourceDuration();
-    if (!dur) return;
-    playheadEl.style.left = `${Math.max(0, Math.min(100, (playheadSeconds / dur) * 100))}%`;
+    const { from, to } = viewRange;
+    if (to <= from) return;
+    const pct = ((playheadSeconds - from) / (to - from)) * 100;
+    playheadEl.style.left = `${Math.max(0, Math.min(100, pct))}%`;
     // NOT the popover — that only moves on deliberate actions, never on
     // every playback frame (that was the jank).
   }
@@ -405,8 +443,8 @@
   // (outside the timeline's overflow:hidden), so it can sit above the row.
   // Hidden while the video is playing — you nudge when paused.
   function positionNudgePopover() {
-    const dur = sourceDuration();
-    if (!nudgeTarget || !dur || !activeSourceId || !video.paused) {
+    const { from, to } = viewRange;
+    if (!nudgeTarget || to <= from || !activeSourceId || !video.paused) {
       nudgePopover.hidden = true;
       return;
     }
@@ -425,7 +463,7 @@
     // Keep the whole popover on screen: clamp by its own half-width.
     const halfPct =
       ((nudgePopover.offsetWidth / 2 + 4) / (timelineEl.clientWidth || 1)) * 100;
-    const raw = (seconds / dur) * 100;
+    const raw = ((seconds - from) / (to - from)) * 100;
     nudgePopover.style.left = `${Math.max(halfPct, Math.min(100 - halfPct, raw))}%`;
   }
 
@@ -452,6 +490,7 @@
     }
 
     trimming = true; // don't let the resulting seek drag the playhead
+    adjustedClipId = nudgeTarget.clipId; // show this clip's trimmed-off edge
     previewFrame(edgeVal(moved));
     setTimeout(() => {
       trimming = false;
@@ -496,7 +535,8 @@
   function pointerSeconds(clientX) {
     const rect = timelineEl.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    return frac * sourceDuration();
+    const { from, to } = viewRange;
+    return from + frac * (to - from);
   }
 
   // Move the video to `seconds` without disturbing anything else. Used for
@@ -511,10 +551,12 @@
     }
   }
 
-  // Move the playhead (the user's mark) AND take the video with it.
+  // Move the playhead (the user's mark) AND take the video with it. Held
+  // to the current view's range — a sibling clip's territory isn't
+  // somewhere this clip's playhead should be able to wander into.
   function seekTo(seconds) {
-    const dur = sourceDuration();
-    playheadSeconds = Math.max(0, Math.min(dur || seconds, seconds));
+    const { from, to } = viewRange;
+    playheadSeconds = to > from ? Math.max(from, Math.min(to, seconds)) : seconds;
     previewFrame(playheadSeconds);
     updatePlayhead();
     updateOutputPlayhead();
@@ -672,6 +714,7 @@
       const clipId = seg.dataset.clipId;
       const edge = handle.dataset.edge;
       stopSequence();
+      adjustedClipId = clipId; // show this clip's trimmed-off edge while we work on it
       selectClip(clipId);
       setNudgeTarget({ kind: 'handle', clipId, edge });
       trimming = true;
@@ -822,7 +865,7 @@
       const d = P.clipDuration(at.clip) || 1;
       const frac = Math.max(0, Math.min(1, at.offsetSeconds / d));
       const el = document.createElement('div');
-      el.className = 'chapter-mark output';
+      el.className = `chapter-mark output ${mark.kind}`;
       el.style.left = `${chipEl.offsetLeft + frac * chipEl.offsetWidth}px`;
       track.appendChild(el);
     }
@@ -951,20 +994,15 @@
     $('tool-ignore-chapters').classList.toggle('active', !!clip?.ignoreChapters);
   }
 
-  // Click a chip in the output track to jump the playhead to that point in
-  // the sequence (proportional within the chip you click).
-  $('output-track').addEventListener('mousedown', (e) => {
-    if (e.target.closest('.chip-del')) return; // the bin handles its own click
-    const chipEl = e.target.closest('.chip');
-    if (!chipEl) return;
-    e.preventDefault();
+  // A chip in the output track does double duty: a plain click jumps the
+  // playhead to that point in the sequence; click-and-drag reorders it.
+  // The two are told apart by movement — nothing happens until the mouse
+  // has actually moved a few pixels, so a normal click is unaffected.
+  let chipDrag = null; // { clipId, chipEl, dropIndex } while a drag is live
 
-    const clip = P.clipById(Store.project, chipEl.dataset.clipId);
-    if (!clip) return;
-
-    stopSequence();
+  function clickChip(chipEl, clip, clientX) {
     const rect = chipEl.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
 
     if (clip.id !== Store.project.selectedClipId) {
       if (clip.sourceId !== activeSourceId) {
@@ -978,6 +1016,82 @@
     nudgePopover.hidden = true;
     renderAll();
     updateCaption();
+  }
+
+  // Where would this chip land if dropped at clientX? Counted among the
+  // OTHER chips (the one being dragged is excluded), which is exactly
+  // what reorderClip expects. Also (re)draws the insertion-line indicator.
+  function updateChipDrop(clientX) {
+    const track = $('output-track');
+    const trackRect = track.getBoundingClientRect();
+    const others = [...track.querySelectorAll('.chip')].filter((el) => el !== chipDrag.chipEl);
+
+    let index = others.length;
+    let lineX = others.length
+      ? others[others.length - 1].getBoundingClientRect().right - trackRect.left
+      : 0;
+    for (let i = 0; i < others.length; i++) {
+      const r = others[i].getBoundingClientRect();
+      if (clientX <= r.left + r.width / 2) {
+        index = i;
+        lineX = r.left - trackRect.left;
+        break;
+      }
+    }
+    chipDrag.dropIndex = index;
+
+    let line = track.querySelector('.chip-drop-line');
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'chip-drop-line';
+      track.appendChild(line);
+    }
+    line.style.left = `${lineX}px`;
+  }
+
+  $('output-track').addEventListener('mousedown', (e) => {
+    if (e.target.closest('.chip-del')) return; // the bin handles its own click
+    const chipEl = e.target.closest('.chip');
+    if (!chipEl) return;
+    e.preventDefault();
+
+    const clip = P.clipById(Store.project, chipEl.dataset.clipId);
+    if (!clip) return;
+    stopSequence();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    chipDrag = { clipId: clip.id, chipEl, dropIndex: null };
+    let dragging = false;
+
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 5 && Math.abs(ev.clientY - startY) < 5) return;
+        dragging = true;
+        chipEl.classList.add('dragging');
+      }
+      updateChipDrop(ev.clientX);
+    };
+
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+
+      if (dragging) {
+        chipEl.classList.remove('dragging');
+        $('output-track').querySelector('.chip-drop-line')?.remove();
+        if (chipDrag.dropIndex != null) {
+          P.reorderClip(Store.project, chipDrag.clipId, chipDrag.dropIndex);
+          Store.touch();
+        }
+      } else {
+        clickChip(chipEl, clip, startX);
+      }
+      chipDrag = null;
+    };
+
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   });
 
   // --- events ------------------------------------------

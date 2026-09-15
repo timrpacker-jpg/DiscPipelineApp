@@ -828,10 +828,64 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 14px;
 }
+/* a real flex item that can shrink and wrap, instead of an unconstrained
+   text node that would push the legend bubble and tool buttons out */
 .scrub-title {
   font-size: 13px;
   font-weight: 600;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* ---- timeline legend bubble ---- */
+.legend-bubble {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--bg);
+  border-radius: 100px;
+  padding: 7px 14px;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Namespaced sw-* modifiers on purpose: a bare ".playhead" class here would
+   collide with the real timeline's ".playhead" rule (position: absolute,
+   etc.) and get yanked out of the pill's layout. */
+.swatch {
+  display: inline-block;
+  flex-shrink: 0;
+}
+.swatch.sw-trim {
+  width: 6px;
+  height: 14px;
+  border-radius: 2px;
+  background: #ff3b30;
+}
+.swatch.sw-playhead {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--green);
+}
+.swatch.sw-official {
+  width: 0;
+  height: 14px;
+  border-left: 2px dotted rgba(0, 0, 0, 0.5);
+}
+.swatch.sw-user {
+  width: 0;
+  height: 14px;
+  border-left: 2px dashed rgba(0, 0, 0, 0.55);
 }
 .btn-secondary {
   font-size: 13px;
@@ -963,19 +1017,26 @@ body {
   background: var(--bg);
 }
 
-/* chapter marks — thin dotted lines. Official (from the disc) are neutral;
-   user-added ones are accent-colored and removable (right-click). */
+/* chapter marks — thin lines. Official (from the disc) are dotted;
+   user-added ones are dashed. Both stay a neutral dark grey rather than
+   the accent blue: the selected clip's own fill IS accent blue, and an
+   accent-colored line on top of it was invisible. User ones are also
+   removable (right-click). */
 .chapter-mark {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 0;
   border-left: 2px dotted rgba(0, 0, 0, 0.3);
-  z-index: 3;
+  /* Above the trim handles (4) and playhead (3) — a chapter sitting right
+     at a clip's edge (very common: a freshly-selected clip's playhead
+     defaults to its own start) must never be silently hidden behind them. */
+  z-index: 5;
   pointer-events: none;
 }
 .chapter-mark.user {
-  border-left-color: var(--accent);
+  border-left-style: dashed;
+  border-left-color: rgba(0, 0, 0, 0.45);
   pointer-events: auto;
   cursor: pointer;
 }
@@ -1236,6 +1297,22 @@ body {
 .chip-arrow {
   color: var(--text-faint);
   flex-shrink: 0;
+}
+.chip.dragging {
+  opacity: 0.4;
+}
+
+/* drop position indicator while dragging a chip to reorder it */
+.chip-drop-line {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--accent);
+  border-radius: 2px;
+  z-index: 6;
+  pointer-events: none;
 }
 
 /* ---- frame-nudge popover ---- */

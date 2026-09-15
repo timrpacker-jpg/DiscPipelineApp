@@ -146,6 +146,24 @@
     return project;
   }
 
+  /**
+   * Move a clip to `toIndex` (0-based) among the OTHER clips in output
+   * order — i.e. toIndex is where it should land counting everything
+   * except itself, which is what a drag-to-reorder drop position naturally
+   * gives you. Out-of-range values are clamped rather than rejected.
+   */
+  function reorderClip(project, clipId, toIndex) {
+    const ordered = orderedClips(project);
+    const fromIndex = ordered.findIndex((c) => c.id === clipId);
+    if (fromIndex === -1) return;
+    const [moved] = ordered.splice(fromIndex, 1);
+    const clamped = Math.max(0, Math.min(ordered.length, toIndex));
+    ordered.splice(clamped, 0, moved);
+    ordered.forEach((c, i) => {
+      c.order = i;
+    });
+  }
+
   // Smallest clip we allow, so handles can't cross or collapse to nothing.
   const MIN_CLIP_SECONDS = 0.25;
 
@@ -227,6 +245,39 @@
   }
 
   /**
+   * How far a clip's handles are allowed to reach — bounded by its
+   * nearest siblings from the same source (or the source's own edges, if
+   * it has none). Territory beyond this belongs to another clip; nothing
+   * this clip's handles do can ever reach it, dragging or otherwise.
+   *
+   * Shared by moveHandle (to clamp a drag) and the Trim timeline (to
+   * decide how much of the strip is worth showing at all — see
+   * renderTimeline's comment on why the view is cropped to this, not the
+   * whole source).
+   */
+  function reclaimableRange(project, clipId) {
+    const clip = clipById(project, clipId);
+    if (!clip) return null;
+    const source = sourceById(project, clip.sourceId);
+    const maxDur = source?.durationSeconds ?? clip.endSeconds;
+
+    const siblings = clipsForSource(project, clip.sourceId).filter(
+      (c) => c.id !== clipId,
+    );
+    const from = Math.max(
+      0,
+      ...siblings.filter((c) => c.endSeconds <= clip.startSeconds).map((c) => c.endSeconds),
+    );
+    const to = Math.min(
+      maxDur,
+      ...siblings
+        .filter((c) => c.startSeconds >= clip.endSeconds)
+        .map((c) => c.startSeconds),
+    );
+    return { from, to };
+  }
+
+  /**
    * Move a clip's start or end handle to `seconds`, clamped so it stays
    * inside its source and doesn't cross the source's other clips or
    * collapse below MIN_CLIP_SECONDS.
@@ -234,34 +285,19 @@
   function moveHandle(project, clipId, edge, seconds) {
     const clip = clipById(project, clipId);
     if (!clip) return;
-    const source = sourceById(project, clip.sourceId);
-    const maxDur = source?.durationSeconds ?? clip.endSeconds;
-
-    const siblings = clipsForSource(project, clip.sourceId).filter(
-      (c) => c.id !== clipId,
-    );
-    const prevEnd = Math.max(
-      0,
-      ...siblings.filter((c) => c.endSeconds <= clip.startSeconds).map((c) => c.endSeconds),
-    );
-    const nextStart = Math.min(
-      maxDur,
-      ...siblings
-        .filter((c) => c.startSeconds >= clip.endSeconds)
-        .map((c) => c.startSeconds),
-    );
+    const { from, to } = reclaimableRange(project, clipId) ?? {};
 
     if (edge === 'start') {
       clip.startSeconds = clamp(
         seconds,
-        prevEnd,
+        from,
         clip.endSeconds - MIN_CLIP_SECONDS,
       );
     } else {
       clip.endSeconds = clamp(
         seconds,
         clip.startSeconds + MIN_CLIP_SECONDS,
-        nextStart,
+        to,
       );
     }
   }
@@ -331,6 +367,7 @@
           marks.push({
             seconds:
               sequenceStartOf(project, clip.id) + (ch.timeSeconds - clip.startSeconds),
+            kind: ch.kind,
           });
         }
       }
@@ -363,12 +400,14 @@
     clipDuration,
     totalDuration,
     normalizeOrder,
+    reorderClip,
     splitClip,
     deleteClip,
     removeSource,
     renameSource,
     clipsForSourceCount,
     moveHandle,
+    reclaimableRange,
     sequenceStartOf,
     clipAtSequenceTime,
     MIN_CLIP_SECONDS,
