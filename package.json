@@ -26,6 +26,7 @@
   "build": {
     "appId": "com.timpacker.discpipeline",
     "productName": "Disc Pipeline",
+    "publish": null,
     "files": [
       "src/**/*",
       "package.json",
