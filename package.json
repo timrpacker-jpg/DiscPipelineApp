@@ -7,15 +7,48 @@
   "scripts": {
     "start": "electron .",
     "test": "node src/disc-classify.test.js",
-    "probe:makemkv": "node src/makemkv-probe.js"
+    "probe:makemkv": "node src/makemkv-probe.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
   },
   "author": "Tim Packer",
   "license": "UNLICENSED",
   "devDependencies": {
-    "electron": "^31.0.0"
+    "electron": "^31.0.0",
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0"
+  },
+  "build": {
+    "appId": "com.timpacker.discpipeline",
+    "productName": "Disc Pipeline",
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!src/**/*.test.js",
+      "!src/makemkv-probe.js"
+    ],
+    "asarUnpack": [
+      "**/node_modules/ffmpeg-static/**",
+      "**/node_modules/ffprobe-static/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.video"
+    }
   }
 }

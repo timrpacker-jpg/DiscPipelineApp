@@ -1,0 +1,34 @@
+name: Build installers
+
+# Manual only, on purpose: macOS runners bill Actions minutes at 10x the
+# Linux rate, so we don't want a build firing on every push while this repo
+# is under active development. Trigger it from the Actions tab ("Run
+# workflow") whenever you actually want a fresh Windows + Mac build.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            artifact: windows-installer
+            path: dist/*.exe
+          - os: macos-latest
+            script: dist:mac
+            artifact: mac-installer
+            path: dist/*.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run ${{ matrix.script }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
