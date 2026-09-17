@@ -206,18 +206,16 @@ body {
   left: 19px;
 }
 
-.advanced-link {
-  font-size: 13px;
-  color: var(--accent);
-  font-weight: 500;
-  margin-bottom: 24px;
-  cursor: pointer;
-  background: none;
-  border: none;
-  font-family: var(--sans);
+/* the Rip screen's two secondary options, matched chips side by side
+   under the primary Rip button (Advanced options / Rip and Export) */
+.chip-row {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
 }
-.advanced-link[aria-expanded='true'] {
-  margin-bottom: 12px;
+.chip-row .btn-secondary {
+  flex: 1;
 }
 
 /* ---- Advanced options: inline, collapsed by default ---- */
@@ -226,7 +224,7 @@ body {
   background: var(--bg);
   border-radius: 14px;
   padding: 14px 16px;
-  margin-bottom: 22px;
+  margin-top: 14px;
   text-align: left;
 }
 .adv-label {
@@ -425,9 +423,6 @@ body {
 }
 .disc-card .movie-meta {
   margin-bottom: 18px;
-}
-.disc-card .advanced-link {
-  margin-bottom: 14px;
 }
 
 /* Movie / TV series / Show everything — segmented, like the export format

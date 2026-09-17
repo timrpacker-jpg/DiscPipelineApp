@@ -153,9 +153,19 @@
               </div>
             </div>
 
-            <button class="advanced-link" id="btn-advanced" aria-expanded="false">
-              Advanced options
-            </button>
+            <button class="btn-primary" id="btn-rip">Rip This Disc</button>
+
+            <div class="chip-row">
+              <button class="btn-secondary" id="btn-advanced" aria-expanded="false">
+                Advanced options
+              </button>
+              <button
+                class="btn-secondary"
+                id="btn-rip-export-toggle"
+                aria-expanded="false"
+                title="Rip, then export straight away — no trimming"
+              >Rip and Export</button>
+            </div>
 
             <!-- Escape hatch: collapsed by default, inline (never a popup) -->
             <div class="advanced-panel" id="advanced-panel" hidden>
@@ -167,14 +177,6 @@
                 <button class="adv-btn ghost" id="btn-adv-reveal">Open folder</button>
               </div>
             </div>
-
-            <button class="btn-primary" id="btn-rip">Rip This Disc</button>
-            <button
-              class="btn-secondary"
-              id="btn-rip-export-toggle"
-              aria-expanded="false"
-              title="Rip, then export straight away — no trimming"
-            >Rip and Export</button>
 
             <!-- Choosing format/quality/destination up front, before
                  ripping starts, is the whole point: once you hit go,
