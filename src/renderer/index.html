@@ -169,6 +169,103 @@
             </div>
 
             <button class="btn-primary" id="btn-rip">Rip This Disc</button>
+            <button
+              class="btn-secondary"
+              id="btn-rip-export-toggle"
+              aria-expanded="false"
+              title="Rip, then export straight away — no trimming"
+            >Rip and Export</button>
+
+            <!-- Choosing format/quality/destination up front, before
+                 ripping starts, is the whole point: once you hit go,
+                 rip and export both run back to back with nothing left
+                 to click in between. -->
+            <div class="rip-export-panel" id="rip-export-panel" hidden>
+              <div class="section-label">FORMAT</div>
+              <div class="format-note" id="rx-format-note" hidden>
+                Full Lossless keeps the original video exactly as-is, and only
+                MKV can save it that way. Choose another quality to save as
+                MP4 or MOV.
+              </div>
+              <div class="format-toggle" id="rx-format-toggle">
+                <button class="format-opt selected" data-format="mkv">MKV</button>
+                <button class="format-opt" data-format="mp4">MP4</button>
+                <button class="format-opt" data-format="mov">MOV</button>
+              </div>
+
+              <div class="section-label">QUALITY</div>
+              <div class="quality-list" id="rx-quality-list">
+                <button class="quality-row" data-quality="lossless">
+                  <span class="quality-radio"></span>
+                  <span class="quality-text">
+                    <span class="quality-name">Full Lossless</span>
+                    <span class="quality-desc">Nothing re-encoded</span>
+                  </span>
+                  <span class="quality-size" data-size="lossless">—</span>
+                </button>
+                <button class="quality-row selected" data-quality="high">
+                  <span class="quality-radio selected"></span>
+                  <span class="quality-text">
+                    <span class="quality-name">High</span>
+                    <span class="quality-desc">Visually identical, much smaller</span>
+                  </span>
+                  <span class="quality-size" data-size="high">—</span>
+                </button>
+                <button class="quality-row" data-quality="medium">
+                  <span class="quality-radio"></span>
+                  <span class="quality-text">
+                    <span class="quality-name">Medium</span>
+                    <span class="quality-desc">Great for most TVs and devices</span>
+                  </span>
+                  <span class="quality-size" data-size="medium">—</span>
+                </button>
+                <button class="quality-row" data-quality="small">
+                  <span class="quality-radio"></span>
+                  <span class="quality-text">
+                    <span class="quality-name">Small</span>
+                    <span class="quality-desc">Best for phones &amp; limited storage</span>
+                  </span>
+                  <span class="quality-size" data-size="small">—</span>
+                </button>
+              </div>
+
+              <div class="section-label">SAVE TO</div>
+              <div class="dest-row">
+                <div class="dest-icon">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#0071e3" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+                </div>
+                <div class="dest-text">
+                  <div class="dest-label">Folder</div>
+                  <div class="dest-path" id="rx-dest">—</div>
+                </div>
+                <button class="dest-change" id="rx-change-dir">Change</button>
+              </div>
+
+              <div class="options">
+                <div class="option-row">
+                  <div>
+                    <div class="option-label">Delete ripped files after export</div>
+                    <div class="option-sub">Only files this app ripped — anything you added yourself is left alone</div>
+                  </div>
+                  <button
+                    class="switch"
+                    id="rx-toggle-cleanup"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Delete ripped files after export"
+                  ></button>
+                </div>
+              </div>
+
+              <div class="banner amber" id="rx-banner" hidden>
+                <div class="banner-icon">💾</div>
+                <div class="banner-text" id="rx-banner-text">—</div>
+              </div>
+
+              <button class="btn-primary" id="btn-rip-export-start">Rip and Export</button>
+              <div class="est-line" id="rx-est">—</div>
+            </div>
+
             <button class="link-btn subtle" id="btn-eject">⏏ Eject disc</button>
           </div>
 

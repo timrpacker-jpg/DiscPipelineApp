@@ -26,6 +26,10 @@
   let phase = 'idle'; // 'idle' | 'exporting' | 'done' | 'error'
 
   const choice = { format: 'mkv', quality: 'high', cleanupSources: false };
+  // Set by the Rip screen's "Rip and Export" panel — those settings were
+  // already chosen before ripping started, so the next time this screen
+  // shows, skip the setup form entirely and just run.
+  let pendingAutoRun = null;
   let exportDir = null;
   let freeBytes = null;
 
@@ -38,7 +42,7 @@
     const clipInfo = (clip) => {
       const source = P.sourceById(project, clip.sourceId);
       return {
-        name: source?.name ?? 'Clip',
+        name: P.clipDisplayName(project, clip),
         srcPath: source?.filePath,
         sourceId: clip.sourceId,
         startSeconds: clip.startSeconds,
@@ -235,7 +239,10 @@
     showState('error');
   });
 
-  $('btn-export').addEventListener('click', async () => {
+  // Shared by the setup form's Export button AND the "Rip and Export"
+  // auto-run path (queueAutoRun, below) — same run, same jobs, same
+  // progress/done/error handling either way.
+  async function runExport() {
     const jobs = buildJobs();
     if (!jobs.length) return;
 
@@ -285,7 +292,8 @@
     phase = 'done';
     $('done-sub').textContent = doneText;
     showState('done');
-  });
+  }
+  $('btn-export').addEventListener('click', runExport);
 
   // Deletes the original ripped file for every disc-sourced source in the
   // project (every clip just got exported, per-segment or merged — either
@@ -339,9 +347,23 @@
         showState(phase);
         return;
       }
+      if (pendingAutoRun) {
+        Object.assign(choice, pendingAutoRun);
+        pendingAutoRun = null;
+        runExport();
+        return;
+      }
       showState('setup');
       await refreshDir();
       render();
     },
   });
+
+  // Called by the Rip screen before navigating here, when the user chose
+  // export settings up front via "Rip and Export".
+  window.Export = {
+    queueAutoRun(settings) {
+      pendingAutoRun = settings;
+    },
+  };
 })();

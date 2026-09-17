@@ -80,6 +80,7 @@
       endSeconds: durationSeconds,
       order: project.clips.length,
       ignoreChapters: false,
+      name: null, // custom export name, overriding the source's — see renameClip
     };
     project.clips.push(clip);
 
@@ -190,6 +191,7 @@
       endSeconds: clip.endSeconds,
       order: clip.order + 0.5, // normalizeOrder turns this into a real slot
       ignoreChapters: clip.ignoreChapters,
+      name: null, // a fresh segment starts back at the source's own name
     };
     clip.endSeconds = atSeconds;
     project.clips.push(tail);
@@ -235,13 +237,33 @@
   const clipsForSourceCount = (project, sourceId) =>
     project.clips.filter((c) => c.sourceId === sourceId).length;
 
-  /** Rename a source. Its clips and output chips read from source.name,
-      so they all update. A blank name is ignored. */
+  /** Rename a source. Every clip from it reads source.name as its default
+      export name (see clipDisplayName) unless a clip has its own name, so
+      renaming here updates all of them except any that were overridden.
+      A blank name is ignored. */
   function renameSource(project, sourceId, name) {
     const source = sourceById(project, sourceId);
     const clean = String(name ?? '').trim();
     if (source && clean) source.name = clean;
     return source;
+  }
+
+  /** What a clip is called on the output track and in the exported file
+      name — its own name if it's been given one, else its source's. */
+  function clipDisplayName(project, clip) {
+    if (clip?.name) return clip.name;
+    return sourceById(project, clip?.sourceId)?.name ?? 'Clip';
+  }
+
+  /** Rename a single clip's export name, WITHOUT touching its source (so
+      the source card and every other clip from it are unaffected). A
+      blank name clears the override, reverting to the source's name. */
+  function renameClip(project, clipId, name) {
+    const clip = clipById(project, clipId);
+    if (!clip) return null;
+    const clean = String(name ?? '').trim();
+    clip.name = clean || null;
+    return clip;
   }
 
   /**
@@ -405,6 +427,8 @@
     deleteClip,
     removeSource,
     renameSource,
+    clipDisplayName,
+    renameClip,
     clipsForSourceCount,
     moveHandle,
     reclaimableRange,

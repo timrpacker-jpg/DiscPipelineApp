@@ -221,13 +221,31 @@
     renderSources();
   }
 
+  // --- renaming a clip's export name (doesn't touch its source) -----
+  let renamingClipId = null;
+
+  function startRenameClip(clipId) {
+    renamingClipId = clipId;
+    renderOutput();
+  }
+
   function wireRenameInput(input, sourceId) {
+    wireRenameInputGeneric(input, {
+      clear: () => { renamingSourceId = null; },
+      save: (value) => P.renameSource(Store.project, sourceId, value),
+    });
+  }
+
+  // Shared by source-card renaming and output-chip renaming: same
+  // Enter/Escape/blur behavior, just what gets saved (and cleared)
+  // differs.
+  function wireRenameInputGeneric(input, { clear, save }) {
     let done = false;
-    const finish = (save) => {
+    const finish = (doSave) => {
       if (done) return;
       done = true;
-      renamingSourceId = null;
-      if (save) P.renameSource(Store.project, sourceId, input.value);
+      clear();
+      if (doSave) save(input.value);
       Store.touch(); // re-renders sidebar + output chips
     };
     input.addEventListener('keydown', (e) => {
@@ -828,6 +846,11 @@
       const full =
         Math.abs(P.clipDuration(clip) - (source?.durationSeconds ?? 0)) < 0.5;
 
+      const editing = clip.id === renamingClipId;
+      const nameHtml = editing
+        ? `<input class="chip-name-input" value="${escapeHtml(P.clipDisplayName(project, clip))}" spellcheck="false" />`
+        : `<span class="chip-name">${escapeHtml(P.clipDisplayName(project, clip))}</span>`;
+
       const chip = document.createElement('div');
       chip.className = 'chip';
       chip.dataset.clipId = clip.id;
@@ -835,7 +858,7 @@
       chip.innerHTML = `
         <span class="chip-dot"></span>
         <span class="chip-text">
-          <span class="chip-name">${escapeHtml(source?.name ?? '—')}</span>
+          ${nameHtml}
           <span class="chip-dur">${timecode(P.clipDuration(clip))} ${full ? '(full)' : '(trimmed)'}</span>
         </span>
         <button class="chip-del" title="Remove this from the output" aria-label="Remove clip">
@@ -845,7 +868,25 @@
         e.stopPropagation();
         removeClip(clip.id);
       });
+      chip.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: 'Rename', run: () => startRenameClip(clip.id) },
+        ]);
+      });
       track.appendChild(chip);
+
+      if (editing) {
+        const input = chip.querySelector('.chip-name-input');
+        wireRenameInputGeneric(input, {
+          clear: () => { renamingClipId = null; },
+          save: (value) => P.renameClip(Store.project, clip.id, value),
+        });
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+      }
 
       if (i < ordered.length - 1) {
         const arrow = document.createElement('span');
@@ -1050,7 +1091,7 @@
   }
 
   $('output-track').addEventListener('mousedown', (e) => {
-    if (e.target.closest('.chip-del')) return; // the bin handles its own click
+    if (e.target.closest('.chip-del') || e.target.closest('.chip-name-input')) return; // each handles its own click
     const chipEl = e.target.closest('.chip');
     if (!chipEl) return;
     e.preventDefault();

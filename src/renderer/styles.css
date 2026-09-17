@@ -606,6 +606,7 @@ body {
   flex: 1;
   width: 100%;
   max-width: 1180px;
+  margin: 0 auto;
   display: flex;
   gap: 18px;
   padding: 18px 24px;
@@ -911,6 +912,7 @@ body {
 .trim-footer {
   width: 100%;
   max-width: 1180px;
+  margin: 0 auto;
   padding: 0 24px 20px 24px;
   display: flex;
   justify-content: flex-end;
@@ -1167,6 +1169,7 @@ body {
 .output-strip {
   width: 100%;
   max-width: 1180px;
+  margin: 0 auto;
   padding: 0 24px 10px 24px;
   flex-shrink: 0;
 }
@@ -1289,6 +1292,19 @@ body {
 .chip-name {
   font-size: 12.5px;
   font-weight: 600;
+}
+.chip-name-input {
+  width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--sans);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 0px 4px;
+  outline: none;
+  cursor: text;
 }
 .chip-dur {
   font-size: 11px;
@@ -1554,4 +1570,27 @@ body {
   font-size: 12px;
   color: var(--text-faint);
   margin-top: 10px;
+}
+
+/* ---- inline "Rip and Export" settings panel, on the Rip screen ----
+   Reuses the Export screen's format/quality/destination classes so the
+   two stay visually identical; this panel just feeds them scanned-title
+   estimates instead of real clip data, since nothing's been ripped yet. */
+.rip-export-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.rip-export-panel .section-label {
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+.rip-export-panel .btn-primary {
+  margin-top: 6px;
 }

@@ -11,6 +11,7 @@
   const api = window.discPipeline;
   const { humanDuration, humanBytes, folderName } = window.Fmt;
   const { analyzeDisc } = window.DiscClassify;
+  const Store = window.Store;
 
   const screen = document.querySelector('.screen[data-screen="rip"]');
   const $ = (id) => document.getElementById(id);
@@ -49,6 +50,14 @@
   let discDevice = null; // "F:" etc., for the eject button
   let workingDir = null;
   let freeBytes = null;
+
+  // --- "Rip and Export" inline panel state ---------------------------
+  // Format/quality/destination, chosen up front so rip and export can run
+  // back to back with nothing left to click once ripping finishes.
+  const exportChoice = { format: 'mkv', quality: 'high', cleanupSources: false };
+  let exportPanelOpen = false;
+  let exportDir = null;
+  let exportFreeBytes = null;
 
   const titleById = (id) =>
     (lastScan?.titles ?? []).find((t) => t.id === id) ?? null;
@@ -242,7 +251,9 @@
   function refreshSelection() {
     const n = checkedTitleIds().length;
     $('btn-rip').textContent = ripLabel(n);
+    $('btn-rip-export-start').textContent = ripExportLabel(n);
     updateSpaceCheck();
+    renderExportPanel();
   }
 
   function ripLabel(n) {
@@ -250,6 +261,104 @@
     if (mode === 'tv') return n === 1 ? 'Rip 1 Episode' : `Rip ${n} Episodes`;
     if (mode === 'film' && n === 1) return 'Rip This Movie';
     return n === 1 ? 'Rip 1 Title' : `Rip ${n} Titles`;
+  }
+
+  // Same counting logic as ripLabel, just naming the skip-Trim path.
+  function ripExportLabel(n) {
+    if (n === 0) return 'Rip and Export';
+    if (mode === 'tv') return n === 1 ? 'Rip and Export 1 Episode' : `Rip and Export ${n} Episodes`;
+    if (mode === 'film' && n === 1) return 'Rip and Export This Movie';
+    return n === 1 ? 'Rip and Export 1 Title' : `Rip and Export ${n} Titles`;
+  }
+
+  // --- size/time estimates for the export panel -----------------------
+  // Same formula Export itself uses (src/renderer/export.js), just fed
+  // from scanned titles instead of trimmed clips. Every title here is
+  // kept in full (nothing's been cut), so there's no partial-clip ratio
+  // to account for -- the whole title's size is what's in play.
+  const REENCODE_BPS_720P = { high: 500_000, medium: 250_000, small: 90_000 };
+  const PIXELS_720P = 1280 * 720;
+
+  function reencodeTimeFactor(q) {
+    return q === 'high' ? 1.4 : q === 'medium' ? 0.7 : 0.5;
+  }
+
+  function losslessBytesForTitles(titles) {
+    return titles.reduce((sum, t) => sum + (t?.sizeBytes ?? 0), 0);
+  }
+
+  function estimateBytesForTitles(quality, titles) {
+    if (quality === 'lossless') return losslessBytesForTitles(titles);
+    const bps720 = REENCODE_BPS_720P[quality] ?? REENCODE_BPS_720P.medium;
+    let bytes = 0;
+    for (const t of titles) {
+      const v = scanVideo(t);
+      const px = (v?.width ?? 1280) * (v?.height ?? 720);
+      const scale = quality === 'small' ? 1 : px / PIXELS_720P;
+      bytes += bps720 * Math.max(0.15, scale) * (t?.durationSeconds ?? 0);
+    }
+    return Math.min(bytes, losslessBytesForTitles(titles) * 0.95);
+  }
+
+  // --- the export panel itself -----------------------------------
+  function renderExportPanel() {
+    if (!exportPanelOpen) return;
+    const titles = checkedTitleIds().map(titleById).filter(Boolean);
+
+    const losslessLock = exportChoice.quality === 'lossless';
+    $('rx-format-note').hidden = !losslessLock;
+    for (const btn of $('rx-format-toggle').children) {
+      const isMkv = btn.dataset.format === 'mkv';
+      btn.disabled = losslessLock && !isMkv;
+      btn.classList.toggle(
+        'selected',
+        losslessLock ? isMkv : btn.dataset.format === exportChoice.format,
+      );
+    }
+
+    for (const row of $('rx-quality-list').children) {
+      const q = row.dataset.quality;
+      row.classList.toggle('selected', q === exportChoice.quality);
+      row.querySelector('.quality-radio').classList.toggle('selected', q === exportChoice.quality);
+      const bytes = estimateBytesForTitles(q, titles);
+      row.querySelector('.quality-size').textContent =
+        q === 'lossless' ? humanBytes(bytes) : `~${humanBytes(bytes)}`;
+    }
+
+    $('rx-dest').textContent = exportDir ? folderName(exportDir) : '—';
+    $('rx-toggle-cleanup').classList.toggle('on', exportChoice.cleanupSources);
+    $('rx-toggle-cleanup').setAttribute('aria-checked', String(exportChoice.cleanupSources));
+
+    const totalSec = titles.reduce((s, t) => s + (t?.durationSeconds ?? 0), 0);
+    const bytes = estimateBytesForTitles(exportChoice.quality, titles);
+    const timeGuess =
+      exportChoice.quality === 'lossless'
+        ? 'a few minutes'
+        : `about ${humanDuration(totalSec * reencodeTimeFactor(exportChoice.quality))}`;
+    $('rx-est').textContent = titles.length
+      ? `${timeGuess[0].toUpperCase()}${timeGuess.slice(1)} · ${humanBytes(bytes)} total (plus ripping time)`
+      : '—';
+
+    const spaceBad = exportFreeBytes != null && exportFreeBytes - bytes < 5 * 1024 ** 3;
+    $('rx-banner').hidden = !spaceBad;
+    if (spaceBad) {
+      $('rx-banner-text').innerHTML =
+        `<b>Not enough room in ${escapeHtml(folderName(exportDir))}.</b> This needs about ` +
+        `${humanBytes(bytes)} and the drive would be left too full. Pick a folder with more space.`;
+    }
+
+    $('btn-rip-export-start').disabled = !titles.length || spaceBad || !exportDir;
+  }
+
+  async function refreshExportDir() {
+    try {
+      const s = await api.getExportDirStatus();
+      exportDir = s.exportDir;
+      exportFreeBytes = s.freeBytes;
+    } catch {
+      exportDir = null;
+      exportFreeBytes = null;
+    }
   }
 
   // Inline, non-modal. The rule isn't "does it fit" — it's "will the
@@ -262,14 +371,19 @@
     );
     const banner = $('banner-space');
 
+    const setRipDisabled = (v) => {
+      $('btn-rip').disabled = v;
+      $('btn-rip-export-toggle').disabled = v;
+    };
+
     if (chosen.length === 0) {
       banner.hidden = true;
-      $('btn-rip').disabled = true;
+      setRipDisabled(true);
       return;
     }
     if (!needed) {
       banner.hidden = true;
-      $('btn-rip').disabled = false;
+      setRipDisabled(false);
       return;
     }
 
@@ -279,7 +393,7 @@
 
     if (check.ok) {
       banner.hidden = true;
-      $('btn-rip').disabled = false;
+      setRipDisabled(false);
       return;
     }
 
@@ -293,7 +407,7 @@
       `too little for ${check.onSystemDrive ? 'Windows' : 'the drive'} to work with. ` +
       `Pick a folder on a drive with more space.`;
     banner.hidden = false;
-    $('btn-rip').disabled = true;
+    setRipDisabled(true);
   }
 
   // --- switches -------------------------------------------------
@@ -395,6 +509,7 @@
         $('banner-setup').hidden = false;
         $('banner-space').hidden = true;
         $('btn-rip').disabled = true;
+        $('btn-rip-export-toggle').disabled = true;
         return;
       }
 
@@ -450,7 +565,11 @@
     showState('error');
   });
 
-  async function startRip() {
+  // andThen: 'trim' (default) shows the "ripped" confirmation screen and
+  // waits for "Continue to Trim". 'export' is the one-step "Rip and
+  // Export" path: skip that confirmation and go straight to Export the
+  // moment the rip finishes, on the full untrimmed clip(s).
+  async function startRip(andThen = 'trim') {
     const titleIds = checkedTitleIds();
     if (!titleIds.length) return;
 
@@ -489,6 +608,12 @@
     }
 
     ripResult = result;
+
+    if (andThen === 'export') {
+      continueToExport();
+      return;
+    }
+
     const count = result.files.length;
     $('ripped-title').textContent = lastScan.disc?.name ?? 'Disc';
     $('ripped-meta').textContent =
@@ -496,10 +621,13 @@
     showState('ripped');
   }
 
-  // --- Rip -> Trim: every ripped file becomes a source -------------
+  // --- every ripped file becomes a source ---------------------------
   // MakeMKV names its outputs after the titles it kept; match each ripped
   // file back to its scanned title (by that name) to recover duration /
-  // codec / size and the name the user chose or we suggested.
+  // codec / size and the name the user chose or we suggested. Shared by
+  // both the "Continue to Trim" button and the one-step "Rip and Export"
+  // path — each source comes with its own full-length, untrimmed clip
+  // (see Project.addSource), which is exactly what "no trim" means.
   function scanVideo(title) {
     if (!title?.video) return null;
     const [w, h] = String(title.video.resolution ?? '').split('x');
@@ -511,7 +639,7 @@
     };
   }
 
-  function continueToTrim() {
+  function registerRippedSources() {
     const byOutputName = new Map(
       (lastScan?.titles ?? []).map((t) => [t.outputFileName, t]),
     );
@@ -546,7 +674,30 @@
       if (i === 0) firstSourceId = source.id;
     });
 
+    return { firstSourceId, count: rows.length };
+  }
+
+  function continueToTrim() {
+    const { firstSourceId } = registerRippedSources();
     window.Router.go('trim');
+    window.dispatchEvent(
+      new CustomEvent('source:added', { detail: { sourceId: firstSourceId } }),
+    );
+  }
+
+  // One-step "Rip and Export": register the untrimmed sources, then go
+  // straight to Export instead of Trim. Ripping more than one title (a
+  // batch of TV episodes, say) defaults the output to one file per
+  // segment rather than merging them all into one blob -- merging is
+  // still one click away on Export/Trim if that's actually wanted.
+  function continueToExport() {
+    const { firstSourceId, count } = registerRippedSources();
+    if (count > 1) Store.project.outputMode = 'per-segment';
+    // The settings were already chosen back on the Rip screen's panel —
+    // queue them so Export runs immediately instead of showing its own
+    // setup form and waiting for another click.
+    window.Export.queueAutoRun({ ...exportChoice });
+    window.Router.go('export');
     window.dispatchEvent(
       new CustomEvent('source:added', { detail: { sourceId: firstSourceId } }),
     );
@@ -613,8 +764,49 @@
   // --- wiring -----------------------------------------------
   $('btn-rescan').addEventListener('click', checkPresence);
   $('btn-retry').addEventListener('click', scan);
-  $('btn-rip').addEventListener('click', startRip);
+  $('btn-rip').addEventListener('click', () => startRip('trim'));
   $('btn-rip-another').addEventListener('click', checkPresence);
+  $('btn-rip-export-toggle').addEventListener('click', async () => {
+    const panel = $('rip-export-panel');
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    exportPanelOpen = opening;
+    $('btn-rip-export-toggle').setAttribute('aria-expanded', String(opening));
+    $('btn-rip-export-toggle').textContent = opening
+      ? 'Hide export options'
+      : 'Rip and Export';
+    if (opening) {
+      await refreshExportDir();
+      renderExportPanel();
+    }
+  });
+  $('rx-format-toggle').addEventListener('click', (e) => {
+    const f = e.target.closest('[data-format]');
+    if (f && !f.disabled) {
+      exportChoice.format = f.dataset.format;
+      renderExportPanel();
+    }
+  });
+  $('rx-quality-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-quality]');
+    if (row) {
+      exportChoice.quality = row.dataset.quality;
+      if (exportChoice.quality === 'lossless') exportChoice.format = 'mkv';
+      renderExportPanel();
+    }
+  });
+  $('rx-toggle-cleanup').addEventListener('click', () => {
+    exportChoice.cleanupSources = !exportChoice.cleanupSources;
+    renderExportPanel();
+  });
+  $('rx-change-dir').addEventListener('click', async () => {
+    const r = await api.chooseExportDir();
+    if (r.canceled) return;
+    exportDir = r.exportDir;
+    exportFreeBytes = r.freeBytes;
+    renderExportPanel();
+  });
+  $('btn-rip-export-start').addEventListener('click', () => startRip('export'));
   $('btn-access-disc').addEventListener('click', scan);
   $('btn-cancel-rip').addEventListener('click', async () => {
     await api.cancelRip();
