@@ -4,15 +4,15 @@
 
 (function () {
   const ORDER = ['rip', 'trim', 'export'];
-  const screens = new Map(); // name -> { section, onShow, canEnter }
+  const screens = new Map(); // name -> { section, onShow, onHide, canEnter }
   let current = null;
 
   const stepEls = {}; // name -> stepper button
 
-  function register(name, { onShow, canEnter } = {}) {
+  function register(name, { onShow, onHide, canEnter } = {}) {
     const section = document.querySelector(`.screen[data-screen="${name}"]`);
     if (!section) throw new Error(`no <section> for screen "${name}"`);
-    screens.set(name, { section, onShow, canEnter });
+    screens.set(name, { section, onShow, onHide, canEnter });
   }
 
   function canEnter(name) {
@@ -23,6 +23,8 @@
   function go(name) {
     if (!screens.has(name) || name === current) return;
     if (!canEnter(name)) return;
+
+    screens.get(current)?.onHide?.();
 
     for (const [key, s] of screens) {
       s.section.hidden = key !== name;

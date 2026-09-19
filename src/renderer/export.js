@@ -339,10 +339,12 @@
   window.Router.register('export', {
     canEnter: () => (Store.project?.clips.length ?? 0) > 0,
     onShow: async () => {
-      // Reflect what's actually happening, not a blank form — an export
-      // keeps running in the main process no matter what this screen
-      // shows, so coming back mid-export (or after it finished/failed
-      // while you were on another screen) should show that, not reset it.
+      // An export keeps running in the main process no matter what this
+      // screen shows, so coming BACK MID-EXPORT reflects that, not a
+      // blank form. But "done"/"error" are one-time confirmations, not a
+      // persistent status — onHide below clears those the moment you
+      // navigate away, so you don't come back from another round of
+      // Trim edits to find last time's "done" screen stuck in the way.
       if (phase !== 'idle') {
         showState(phase);
         return;
@@ -356,6 +358,9 @@
       showState('setup');
       await refreshDir();
       render();
+    },
+    onHide: () => {
+      if (phase === 'done' || phase === 'error') phase = 'idle';
     },
   });
 
