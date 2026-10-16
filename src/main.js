@@ -10,7 +10,7 @@
 // The renderer is sandboxed and can't run subprocesses or touch the
 // filesystem directly — it has to ask us, here, via ipcMain handlers.
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen } =
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen, powerSaveBlocker } =
   require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -25,6 +25,20 @@ const exporter = require('./exporter');
 const settings = require('./settings');
 
 const MAKEMKV_DOWNLOAD_URL = 'https://www.makemkv.com/download/';
+
+// A rip or export can run for an hour with nobody at the keyboard, and Windows
+// will happily put the PC to sleep mid-job. Hold the system awake (the screen
+// may still turn off) for exactly as long as one is running; call the returned
+// function when it ends, however it ends.
+function keepAwake() {
+  const id = powerSaveBlocker.start('prevent-app-suspension');
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id);
+  };
+}
 
 let mainWindow = null;
 let activeRip = null; // in-flight ripTitles() promise
@@ -332,6 +346,7 @@ ipcMain.handle(
       if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
     };
 
+    const releaseAwake = keepAwake();
     try {
       activeRip =
         Array.isArray(titleIds) && titleIds.length
@@ -358,6 +373,7 @@ ipcMain.handle(
       return { ok: false, error: payload };
     } finally {
       activeRip = null;
+      releaseAwake();
     }
   },
 );
@@ -523,6 +539,7 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
     if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
   };
 
+  const releaseAwake = keepAwake();
   try {
     activeExport = exporter.runExport({
       jobs,
@@ -541,6 +558,7 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
     return { ok: false, error: payload };
   } finally {
     activeExport = null;
+    releaseAwake();
   }
 });
 
