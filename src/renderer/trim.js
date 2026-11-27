@@ -398,7 +398,14 @@
       jump.type = 'button';
       jump.className = `chapter-jump ${ch.kind}`;
       jump.style.left = pctOf(ch.timeSeconds);
-      jump.title = `Jump to ${timecode(ch.timeSeconds)}`;
+      // In the clip's own time (0:00 = its start), like the preview
+      // caption. A chapter outside the clip — only visible while you're
+      // mid-trim and the hatched context is showing — has no such time.
+      const rel = clip ? ch.timeSeconds - clip.startSeconds : ch.timeSeconds;
+      jump.title =
+        clip && (rel < 0 || rel > P.clipDuration(clip))
+          ? 'Jump to this chapter (outside this clip)'
+          : `Jump to ${timecode(rel)}`;
       jump.addEventListener('click', (e) => {
         e.stopPropagation();
         stopSequence();
@@ -580,18 +587,6 @@
     updateOutputPlayhead();
     updateCaption();
     positionNudgePopover(); // follows the playhead when it's the target
-  }
-
-  // --- sequence position ------------------------------------
-  // Seconds into the assembled output at the current playhead.
-  function sequenceSeconds() {
-    const clip = selectedClip();
-    if (!clip) return 0;
-    const within = Math.max(
-      0,
-      Math.min(P.clipDuration(clip), playheadSeconds - clip.startSeconds),
-    );
-    return P.sequenceStartOf(Store.project, clip.id) + within;
   }
 
   // The green playhead lives ON the output track now, running through the
@@ -988,10 +983,20 @@
   });
 
   function updateCaption() {
-    // Position in the ASSEMBLED output, not the current source — that's
-    // what the output track (and playback) are about.
-    const total = P.totalDuration(Store.project) || sourceDuration();
-    caption.textContent = `${timecode(sequenceSeconds())} / ${timecode(total)}`;
+    // Each clip reads as its own little video: 0:00 at its start, running
+    // to its own length — not its position in the source file, and not its
+    // position in the assembled output. Cut a 44-minute clip in half and
+    // both halves read 0:00 / 22:00. Clamped so a handle drag that parks
+    // the preview frame outside the clip doesn't show a negative or
+    // overshooting time.
+    const clip = selectedClip();
+    if (!clip) {
+      caption.textContent = `${timecode(0)} / ${timecode(sourceDuration())}`;
+      return;
+    }
+    const dur = P.clipDuration(clip);
+    const within = Math.max(0, Math.min(dur, playheadSeconds - clip.startSeconds));
+    caption.textContent = `${timecode(within)} / ${timecode(dur)}`;
   }
 
   // --- adding sources from here -------------------------
@@ -1026,6 +1031,7 @@
     renderSources();
     renderTimeline();
     renderOutput();
+    updateCaption(); // a split / selection / trim changes the clip it describes
     const active = P.sourceById(Store.project, activeSourceId);
     if (active) $('scrub-title').textContent = active.name;
 
