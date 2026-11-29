@@ -27,6 +27,17 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
+      # Create the release ONCE, up front. Left to itself, electron-builder
+      # uploads the installer, its block map and latest.yml in parallel and
+      # each upload creates its own release if none exists yet — which gave
+      # v0.0.2 two releases with the same tag, stranding the block map (the
+      # file that makes later updates download only what changed) in the
+      # wrong one. With the release already there, every upload joins it.
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
       - run: npx electron-builder --win --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

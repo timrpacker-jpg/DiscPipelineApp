@@ -70,13 +70,29 @@
     }, 4000);
   }
 
+  // The check made once as the app opens is quiet: it never flashes
+  // "Checking…", never announces "up to date", and never complains about
+  // being offline. You only hear about it if there IS an update.
+  let quiet = false;
+
   function setStatus(next) {
+    if (quiet) {
+      if (next.state === 'checking') return;
+      quiet = false; // the quiet check has its answer
+      if (next.state === 'none' || next.state === 'error') return;
+    }
     status = next;
     render();
     if (next.state === 'none' || next.state === 'error') settleSoon({ state: 'idle' });
   }
 
   btn.addEventListener('click', async () => {
+    // Clicking while the quiet launch check is still running: you asked, so
+    // from here on show what's happening.
+    if (quiet) {
+      quiet = false;
+      if (status.state === 'idle') setStatus({ state: 'checking' });
+    }
     switch (status.state) {
       case 'available':
         await api.downloadUpdate();
@@ -103,5 +119,18 @@
     chip.hidden = false;
     if (info.state && info.state !== 'idle') status = info;
     render();
+
+    // Look for a new version once, a few seconds after the app opens, so
+    // "Update to vX" can appear on its own. It only finds out — nothing is
+    // downloaded or installed until you click.
+    if (status.state === 'idle') {
+      setTimeout(() => {
+        if (status.state !== 'idle') return;
+        quiet = true;
+        api.checkForUpdates().finally(() => {
+          quiet = false;
+        });
+      }, 3000);
+    }
   });
 })();
