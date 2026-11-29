@@ -1,0 +1,32 @@
+name: Release
+
+# Publishes a new Windows version for the app's in-app "Check for updates".
+#
+# Trigger: pushing a version tag. `npm run release` does it all -- bumps the
+# version in package.json, commits, tags it v0.0.N, and pushes. This job then
+# builds the Windows installer and attaches it (plus the latest.yml the app
+# reads to learn a newer version exists) to a GitHub Release.
+#
+# Mac isn't published here: macOS only auto-updates apps signed with a paid
+# Apple developer certificate. Mac builds still come from the manual
+# "Build installers" workflow.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # lets the built-in token create the GitHub Release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

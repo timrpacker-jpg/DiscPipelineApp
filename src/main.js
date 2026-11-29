@@ -23,6 +23,7 @@ const makemkv = require('./makemkv');
 const ffmpeg = require('./ffmpeg');
 const exporter = require('./exporter');
 const settings = require('./settings');
+const { registerUpdater } = require('./updater');
 
 const MAKEMKV_DOWNLOAD_URL = 'https://www.makemkv.com/download/';
 
@@ -608,6 +609,11 @@ ipcMain.handle('export:reveal', async () => {
 
 app.whenReady().then(() => {
   registerMediaProtocol();
+  registerUpdater({
+    getWindow: () => mainWindow,
+    // Restarting mid-rip or mid-export would throw that work away.
+    isBusy: () => !!activeRip || !!activeExport,
+  });
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

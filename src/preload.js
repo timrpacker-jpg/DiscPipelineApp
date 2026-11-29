@@ -45,6 +45,12 @@ contextBridge.exposeInMainWorld('discPipeline', {
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   revealExportDir: () => ipcRenderer.invoke('export:reveal'),
 
+  // app updates
+  getUpdateInfo: () => ipcRenderer.invoke('update:info'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+
   // Progress events. Each returns an unsubscribe function so the renderer
   // can't accumulate duplicate listeners.
   onRipProgress: (cb) => subscribe('rip:progress', cb),
@@ -54,6 +60,7 @@ contextBridge.exposeInMainWorld('discPipeline', {
   onExportProgress: (cb) => subscribe('export:progress', cb),
   onExportDone: (cb) => subscribe('export:done', cb),
   onExportError: (cb) => subscribe('export:error', cb),
+  onUpdateStatus: (cb) => subscribe('update:status', cb),
 });
 
 function subscribe(channel, cb) {

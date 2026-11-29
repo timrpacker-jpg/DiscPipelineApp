@@ -13,6 +13,13 @@
     <!-- Persistent stepper — app.js fills in the buttons -->
     <div class="stepper"></div>
 
+    <!-- App version + "Check for updates" — updates.js shows it only where
+         in-app updating works (the installed Windows app) -->
+    <div class="update-chip" id="update-chip" hidden>
+      <span class="update-version" id="update-version"></span>
+      <button class="update-btn" id="update-btn" type="button">Check for updates</button>
+    </div>
+
     <!-- =================== RIP =================== -->
     <section class="screen" data-screen="rip">
       <div class="stage">
@@ -623,5 +630,6 @@
     <script src="rip.js"></script>
     <script src="trim.js"></script>
     <script src="export.js"></script>
+    <script src="updates.js"></script>
   </body>
 </html>
