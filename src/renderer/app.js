@@ -60,7 +60,29 @@
 
   window.Router = { register, go, updateStepper, get current() { return current; } };
 
+  // "⏏ Eject disc" on the Trim and Export screens. Those screens don't know
+  // which drive the disc came from, so the main process finds it. (The Rip
+  // screen has its own eject buttons, which also re-check the drive.)
+  function wireEjectButtons() {
+    for (const btn of document.querySelectorAll('[data-eject]')) {
+      const label = btn.textContent;
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = 'Ejecting…';
+        const res = await window.discPipeline.ejectDisc().catch(() => ({ ok: false }));
+        btn.disabled = false;
+        if (res?.ok) {
+          btn.textContent = label;
+          return;
+        }
+        btn.textContent = res?.busy ? 'Rip in progress' : 'Couldn’t eject';
+        setTimeout(() => { btn.textContent = label; }, 2500);
+      });
+    }
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
+    wireEjectButtons();
     buildStepper();
     // Screen modules registered themselves as they loaded. Start on Rip.
     go('rip');

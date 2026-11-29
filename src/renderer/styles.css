@@ -955,6 +955,10 @@ body {
 .link-btn.subtle:hover {
   color: var(--text-dim);
 }
+/* in the Trim sidebar the column's own gap already spaces it */
+.sources .link-btn.subtle {
+  margin-top: 0;
+}
 .link-row {
   display: flex;
   gap: 16px;

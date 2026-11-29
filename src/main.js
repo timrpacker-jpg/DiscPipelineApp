@@ -221,7 +221,18 @@ function runFor(cmd, args, timeout = 8000) {
   });
 }
 
+// The last optical drive a presence check found ("F:"). Looking a drive up
+// can take several seconds on a USB drive, so eject from a screen that
+// doesn't know the drive (Trim, Export) uses this instead of asking again.
+let lastDiscDevice = null;
+
 async function checkDiscPresence() {
+  const result = await checkDiscPresenceUncached();
+  if (result.device) lastDiscDevice = result.device;
+  return result;
+}
+
+async function checkDiscPresenceUncached() {
   if (process.platform === 'win32') {
     const { err, stdout } = await runFor('powershell', [
       '-NoProfile',
@@ -266,8 +277,14 @@ ipcMain.handle('disc:presence', async () => {
 });
 
 // Eject the optical drive. `device` is the OS device path from a scan
-// ("F:" on Windows). Harmless and instant, so no confirmation.
+// ("F:" on Windows) — callers that don't know it (the Trim and Export
+// screens) pass nothing and we look the drive up ourselves. Harmless and
+// instant, so no confirmation — except mid-rip, where pulling the disc
+// would wreck the file being written.
 ipcMain.handle('disc:eject', async (_event, device) => {
+  if (activeRip) {
+    return { ok: false, busy: true, error: 'A rip is in progress.' };
+  }
   const run = (cmd, args) =>
     new Promise((resolve) => {
       execFile(cmd, args, { timeout: 15000 }, (err) =>
@@ -276,7 +293,9 @@ ipcMain.handle('disc:eject', async (_event, device) => {
     });
 
   if (process.platform === 'win32') {
-    const drive = String(device || '').replace(/[^A-Za-z]/g, '');
+    const letters = (d) => String(d || '').replace(/[^A-Za-z]/g, '');
+    let drive = letters(device) || letters(lastDiscDevice);
+    if (!drive) drive = letters((await checkDiscPresence()).device);
     if (!drive) return { ok: false, error: 'No drive to eject.' };
     return run('powershell', [
       '-NoProfile',

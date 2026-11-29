@@ -937,7 +937,12 @@
   // --- preview transport --------------------------------
   video.addEventListener('loadedmetadata', () => {
     videoDuration = video.duration || 0;
-    playheadSeconds = video.currentTime || 0;
+    // The playhead was already placed when this source was chosen — the
+    // spot you clicked on a clip's chip, or the selected clip's start.
+    // Carry the freshly loaded video to it; don't throw it away and reset
+    // to the file's 0:00, which left the two green playheads disagreeing
+    // whenever a click switched to a clip from a different source.
+    previewFrame(playheadSeconds);
     renderTimeline();
     updateCaption();
   });
