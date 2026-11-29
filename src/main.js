@@ -234,12 +234,24 @@ async function checkDiscPresence() {
 
 async function checkDiscPresenceUncached() {
   if (process.platform === 'win32') {
+    // Not Win32_CDROMDrive: that WMI query talks to the drive hardware, and
+    // on a USB drive that's busy — spinning up a freshly inserted disc, or
+    // being read by MakeMKV — it takes 20+ seconds or never answers. .NET's
+    // DriveInfo asks the volume Windows has already mounted instead: a few
+    // hundred milliseconds even while MakeMKV is reading the same drive.
     const { err, stdout } = await runFor('powershell', [
       '-NoProfile',
       '-Command',
-      'Get-CimInstance Win32_CDROMDrive | Select-Object Drive,MediaLoaded,VolumeName | ConvertTo-Json -Compress',
+      "[IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' } | " +
+        'ForEach-Object { $ready = $false; $label = $null; ' +
+        'try { $ready = $_.IsReady; if ($ready) { $label = $_.VolumeLabel } } catch {} ; ' +
+        "[pscustomobject]@{ Drive = $_.Name.TrimEnd('\\'); MediaLoaded = $ready; VolumeName = $label } } | " +
+        'ConvertTo-Json -Compress',
     ]);
-    if (err) return { hasDisc: false, device: null, volumeLabel: null };
+    // A failed or timed-out check is "couldn't tell", NOT "no disc" — the
+    // screen keeps showing whatever it already was instead of flipping to
+    // "no disc" because the drive was busy for a moment.
+    if (err) return { hasDisc: false, device: null, volumeLabel: null, unknown: true };
     let rows = [];
     try {
       const parsed = JSON.parse(stdout || '[]');

@@ -438,6 +438,13 @@
   }
 
   function applyPresence({ presence, makemkvMissing }) {
+    // The check itself failed or timed out (busy drive) — that says nothing
+    // about whether a disc is there, so leave the screen as it is. Only the
+    // "checking…" spinner needs resolving, so it can't hang forever.
+    if (presence.unknown) {
+      if (currentSubstate === 'checking') showState('no-disc');
+      return;
+    }
     if (!presence.hasDisc) {
       $('banner-setup-nodisc').hidden = !makemkvMissing;
       if (currentSubstate !== 'no-disc') showState('no-disc');
