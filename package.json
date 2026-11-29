@@ -1,6 +1,6 @@
 {
   "name": "disc-pipeline-app",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Apple-style desktop app that orchestrates MakeMKV (rip), ffmpeg (lossless trim), and HandBrakeCLI/ffmpeg (export) behind a single Rip → Trim → Export interface.",
   "main": "src/main.js",
