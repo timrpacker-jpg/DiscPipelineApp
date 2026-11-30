@@ -18,7 +18,7 @@
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const { exitMessage } = require('./exit-reason');
+const { exitMessage, startMessage } = require('./exit-reason');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -74,7 +74,16 @@ function runFfmpeg(args, { onSeconds, onChild } = {}) {
       e.code = 'FFMPEG_NOT_FOUND';
       return reject(e);
     }
-    const child = spawn(exe, ['-hide_banner', '-y', ...args, '-progress', 'pipe:1', '-nostats']);
+    let child;
+    try {
+      child = spawn(exe, ['-hide_banner', '-y', ...args, '-progress', 'pipe:1', '-nostats']);
+    } catch (err) {
+      // Some start failures (an Intel program on a Mac without Rosetta)
+      // throw here instead of arriving as an 'error' event.
+      const e = new Error(startMessage('ffmpeg', err));
+      e.code = 'FFMPEG_SPAWN_FAILED';
+      return reject(e);
+    }
     onChild?.(child);
 
     let tail = '';
@@ -88,8 +97,9 @@ function runFfmpeg(args, { onSeconds, onChild } = {}) {
       tail = (tail + c).slice(-4000);
     });
     child.on('error', (err) => {
-      err.code = err.code === 'ENOENT' ? 'FFMPEG_NOT_FOUND' : 'FFMPEG_SPAWN_FAILED';
-      reject(err);
+      const e = new Error(startMessage('ffmpeg', err));
+      e.code = err.code === 'ENOENT' ? 'FFMPEG_NOT_FOUND' : 'FFMPEG_SPAWN_FAILED';
+      reject(e);
     });
     child.on('close', (code, signal) => {
       if (code === 0) resolve();

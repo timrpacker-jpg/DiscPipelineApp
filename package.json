@@ -62,6 +62,7 @@
       "category": "public.app-category.video",
       "identity": null
     },
+    "beforePack": "scripts/before-pack-mac.js",
     "afterSign": "scripts/after-sign-mac.js"
   }
 }

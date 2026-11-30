@@ -148,7 +148,11 @@ won't restart mid-rip or mid-export.
   checks. `src/updater.js` — in-app updates. `src/log.js` — the log file.
   `src/mac-disc.js` — reading the Mac's disc tools.
 - `scripts/after-sign-mac.js` — free ad-hoc signing of the Mac app and its
-  bundled ffmpeg / ffprobe.
+  bundled ffmpeg / ffprobe, plus a check that both are built for the Mac's
+  processor.
+- `scripts/before-pack-mac.js` — swaps in a genuine Apple Silicon ffprobe
+  for the Mac build (the ffprobe-static package's "arm64" copy is really an
+  Intel program, which a Mac without Rosetta refuses).
 - `src/renderer/` — the UI: one module per screen (`rip.js`, `trim.js`,
   `export.js`), the shared project model (`project.js`, `store.js`,
   `sources.js`) and `disc-classify.js` (movie / TV / unsure guess).

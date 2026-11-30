@@ -25,7 +25,7 @@ const ffmpeg = require('./ffmpeg');
 const exporter = require('./exporter');
 const settings = require('./settings');
 const log = require('./log');
-const { exitMessage } = require('./exit-reason');
+const { exitMessage, startMessage } = require('./exit-reason');
 const { parseDrutilStatus, parseDiskutilVolumeName } = require('./mac-disc');
 const { registerUpdater } = require('./updater');
 
@@ -726,20 +726,28 @@ ipcMain.handle('app:showLog', async () => {
 
 // Run a bundled tool with -version: proves it's there, allowed to run
 // (signed, right processor type) and working.
+// Never rejects: one broken tool is reported, not allowed to hide the rest.
 function toolVersion(exe) {
   return new Promise((resolve) => {
     if (!exe) return resolve({ path: null, ok: false, error: 'not found' });
-    execFile(exe, ['-version'], { timeout: 15000 }, (err, stdout) => {
-      if (err) {
-        resolve({
-          path: exe,
-          ok: false,
-          error: err.signal ? exitMessage(path.basename(exe), null, err.signal) : err.message,
-        });
-      } else {
-        resolve({ path: exe, ok: true, version: String(stdout).split(/\r?\n/)[0] });
-      }
-    });
+    const name = path.basename(exe);
+    const failed = (error) => resolve({ path: exe, ok: false, error });
+    try {
+      execFile(exe, ['-version'], { timeout: 15000 }, (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ path: exe, ok: true, version: String(stdout).split(/\r?\n/)[0] });
+        } else if (err.signal) {
+          failed(exitMessage(name, null, err.signal));
+        } else if (typeof err.code === 'number') {
+          failed(exitMessage(name, err.code, null, stderr));
+        } else {
+          failed(startMessage(name, err));
+        }
+      });
+    } catch (err) {
+      // e.g. an Intel program on a Mac without Rosetta ("system error -86")
+      failed(startMessage(name, err));
+    }
   });
 }
 

@@ -18,4 +18,19 @@ function exitMessage(program, code, signal, detail = '') {
   return extra ? `${head}\n${extra}` : head;
 }
 
-module.exports = { exitMessage };
+// A program that couldn't even start. Node reports some of these with a
+// bare number: -86 is macOS's "bad CPU type", an Intel program on an Apple
+// Silicon Mac without Rosetta, which Node shows as "Unknown system error -86".
+function startMessage(program, err) {
+  if (err?.errno === -86 || /system error -86/.test(String(err?.message))) {
+    return (
+      `${program} is built for Intel Macs and this Mac can’t run it ` +
+      '(Apple Silicon without Rosetta). The app needs a build with an Apple Silicon copy.'
+    );
+  }
+  if (err?.code === 'ENOENT') return `${program} wasn’t found.`;
+  if (err?.code === 'EACCES') return `${program} isn’t allowed to run (permissions).`;
+  return `${program} couldn’t start: ${err?.message ?? err}`;
+}
+
+module.exports = { exitMessage, startMessage };

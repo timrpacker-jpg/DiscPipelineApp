@@ -55,21 +55,28 @@ jobs:
           codesign --verify --verbose=2 "$ffmpeg"
           codesign --verify --verbose=2 "$ffprobe"
 
+          # Ask each file what it's built for (lipo), not `file`: `file`
+          # prints the path too, and ffprobe's path contains "arm64" even
+          # when the program inside is Intel — that let an Intel ffprobe
+          # through once.
           echo "== built for Apple Silicon"
           for bin in "$app/Contents/MacOS/Disc Pipeline" "$ffmpeg" "$ffprobe"; do
-            out=$(file "$bin")
-            echo "$out"
-            [[ "$out" == *arm64* ]] || { echo "::error::not arm64: $bin"; exit 1; }
+            archs=$(lipo -archs "$bin")
+            echo "$(basename "$bin"): $archs"
+            [[ " $archs " == *" arm64 "* ]] || { echo "::error::not arm64: $bin ($archs)"; exit 1; }
           done
 
-          echo "== bundled tools run"
+          # `arch -arm64` refuses to run Intel code, so this Mac's Rosetta
+          # can't quietly make an Intel program look fine (Tim's Mac has no
+          # Rosetta).
+          echo "== bundled tools run natively"
           # (captured first: piping straight into `head` can cut the program
           # off mid-write and fail the step for no real reason)
-          v=$("$ffmpeg" -version); echo "${v%%$'\n'*}"
-          v=$("$ffprobe" -version); echo "${v%%$'\n'*}"
+          v=$(arch -arm64 "$ffmpeg" -version); echo "${v%%$'\n'*}"
+          v=$(arch -arm64 "$ffprobe" -version); echo "${v%%$'\n'*}"
 
           echo "== the app's own check"
-          "$app/Contents/MacOS/Disc Pipeline" --smoke-test
+          arch -arm64 "$app/Contents/MacOS/Disc Pipeline" --smoke-test
 
           echo "== Gatekeeper (expected to say rejected: no paid Apple certificate)"
           spctl --assess --type execute -vv "$app" || true

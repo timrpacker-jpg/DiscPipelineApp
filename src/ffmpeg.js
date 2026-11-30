@@ -17,7 +17,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { exitMessage } = require('./exit-reason');
+const { exitMessage, startMessage } = require('./exit-reason');
 
 // --- locating the binaries ---------------------------------------
 //
@@ -65,23 +65,31 @@ function probeFile(filePath) {
       return;
     }
 
-    const child = spawn(exe, [
-      '-v',
-      'error',
-      '-print_format',
-      'json',
-      '-show_format',
-      '-show_streams',
-      '-show_chapters',
-      filePath,
-    ]);
+    let child;
+    try {
+      child = spawn(exe, [
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        '-show_chapters',
+        filePath,
+      ]);
+    } catch (err) {
+      // Some start failures (an Intel program on a Mac without Rosetta)
+      // throw here instead of arriving as an 'error' event.
+      reject(taggedError(startMessage('ffprobe', err), 'FFPROBE_SPAWN_FAILED'));
+      return;
+    }
 
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (c) => (stdout += c));
     child.stderr.on('data', (c) => (stderr += c));
     child.on('error', (err) =>
-      reject(taggedError(err.message, 'FFPROBE_SPAWN_FAILED')),
+      reject(taggedError(startMessage('ffprobe', err), 'FFPROBE_SPAWN_FAILED')),
     );
     child.on('close', (code, signal) => {
       if (code !== 0) {
@@ -189,33 +197,38 @@ function makeProxy({ srcPath, destPath, height = 360, durationSeconds, onProgres
 
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
-    child = spawn(exe, [
-      '-y',
-      '-i',
-      srcPath,
-      '-map',
-      '0:v:0', // first video stream
-      '-map',
-      '0:a:0?', // first audio stream if present
-      '-vf',
-      `scale=-2:${height}`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '26',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-movflags',
-      '+faststart',
-      '-progress',
-      'pipe:1', // machine-readable progress on stdout
-      '-nostats',
-      destPath,
-    ]);
+    try {
+      child = spawn(exe, [
+        '-y',
+        '-i',
+        srcPath,
+        '-map',
+        '0:v:0', // first video stream
+        '-map',
+        '0:a:0?', // first audio stream if present
+        '-vf',
+        `scale=-2:${height}`,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '26',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1', // machine-readable progress on stdout
+        '-nostats',
+        destPath,
+      ]);
+    } catch (err) {
+      reject(taggedError(startMessage('ffmpeg', err), 'FFMPEG_SPAWN_FAILED'));
+      return;
+    }
 
     let stderrTail = '';
 
@@ -239,7 +252,7 @@ function makeProxy({ srcPath, destPath, height = 360, durationSeconds, onProgres
     });
 
     child.on('error', (err) =>
-      reject(taggedError(err.message, 'FFMPEG_SPAWN_FAILED')),
+      reject(taggedError(startMessage('ffmpeg', err), 'FFMPEG_SPAWN_FAILED')),
     );
     child.on('close', (code, signal) => {
       if (cancelled) {

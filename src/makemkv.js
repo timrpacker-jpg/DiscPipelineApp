@@ -12,7 +12,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { exitMessage } = require('./exit-reason');
+const { exitMessage, startMessage } = require('./exit-reason');
 
 // --- locating makemkvcon --------------------------------------------
 //
@@ -294,7 +294,17 @@ function hmsToSeconds(hms) {
 function runInfo(discIndex, makemkvconPath) {
   return new Promise((resolve, reject) => {
     const exe = makemkvconPath || findMakemkvcon() || 'makemkvcon';
-    const child = spawn(exe, ['-r', '--cache=1', 'info', `disc:${discIndex}`]);
+    let child;
+    try {
+      child = spawn(exe, ['-r', '--cache=1', 'info', `disc:${discIndex}`]);
+    } catch (err) {
+      // Some start failures (an Intel program on a Mac without Rosetta)
+      // throw here instead of arriving as an 'error' event.
+      const tagged = new Error(startMessage('makemkvcon', err));
+      tagged.code = 'MAKEMKV_SPAWN_FAILED';
+      reject(tagged);
+      return;
+    }
 
     let stdout = '';
     let stderr = '';
@@ -305,7 +315,7 @@ function runInfo(discIndex, makemkvconPath) {
       const tagged = new Error(
         err.code === 'ENOENT'
           ? 'makemkvcon not found — is MakeMKV installed?'
-          : `Could not run makemkvcon: ${err.message}`,
+          : startMessage('makemkvcon', err),
       );
       tagged.cause = err;
       tagged.code = err.code === 'ENOENT' ? 'MAKEMKV_NOT_FOUND' : 'MAKEMKV_SPAWN_FAILED';
@@ -441,14 +451,21 @@ function ripTitles({
     );
 
     const exe = makemkvconPath || findMakemkvcon() || 'makemkvcon';
-    child = spawn(exe, [
-      '-r',
-      '--progress=-same', // send progress to stdout with the messages
-      'mkv',
-      `disc:${discIndex}`,
-      String(titleSpec),
-      destDir,
-    ]);
+    try {
+      child = spawn(exe, [
+        '-r',
+        '--progress=-same', // send progress to stdout with the messages
+        'mkv',
+        `disc:${discIndex}`,
+        String(titleSpec),
+        destDir,
+      ]);
+    } catch (err) {
+      const tagged = new Error(startMessage('makemkvcon', err));
+      tagged.code = 'MAKEMKV_SPAWN_FAILED';
+      reject(tagged);
+      return;
+    }
 
     let stderr = '';
     let buffer = '';
@@ -497,7 +514,7 @@ function ripTitles({
       const tagged = new Error(
         err.code === 'ENOENT'
           ? 'makemkvcon not found — is MakeMKV installed?'
-          : `Could not run makemkvcon: ${err.message}`,
+          : startMessage('makemkvcon', err),
       );
       tagged.code = err.code === 'ENOENT' ? 'MAKEMKV_NOT_FOUND' : 'MAKEMKV_SPAWN_FAILED';
       reject(tagged);
