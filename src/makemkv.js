@@ -12,6 +12,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { exitMessage } = require('./exit-reason');
 
 // --- locating makemkvcon --------------------------------------------
 //
@@ -27,6 +28,9 @@ const WINDOWS_CANDIDATES = [
 ];
 const MAC_CANDIDATES = [
   '/Applications/MakeMKV.app/Contents/MacOS/makemkvcon',
+  // Installed just for this user (dragged into the Applications folder in
+  // the home folder rather than the main one).
+  path.join(os.homedir(), 'Applications', 'MakeMKV.app', 'Contents', 'MacOS', 'makemkvcon'),
 ];
 const LINUX_CANDIDATES = [
   '/usr/bin/makemkvcon',
@@ -308,9 +312,9 @@ function runInfo(discIndex, makemkvconPath) {
       reject(tagged);
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (code !== 0 && stdout.length === 0) {
-        const err = new Error(`makemkvcon exited with code ${code}\n${stderr}`);
+        const err = new Error(exitMessage('makemkvcon', code, signal, stderr));
         err.code = 'MAKEMKV_FAILED';
         reject(err);
       } else {
@@ -499,7 +503,7 @@ function ripTitles({
       reject(tagged);
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (cancelled) {
         const err = new Error('Rip cancelled.');
         err.code = 'CANCELLED';
@@ -521,9 +525,7 @@ function ripTitles({
             .map((f) => path.join(destDir, f));
 
       if (code !== 0 && files.length === 0) {
-        const err = new Error(
-          `Ripping failed (makemkvcon exit ${code}).${stderr ? `\n${stderr}` : ''}`,
-        );
+        const err = new Error(`Ripping failed: ${exitMessage('makemkvcon', code, signal, stderr)}`);
         err.code = 'RIP_FAILED';
         reject(err);
         return;

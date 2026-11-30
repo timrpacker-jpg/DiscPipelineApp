@@ -6,7 +6,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node src/disc-classify.test.js",
+    "test": "node src/disc-classify.test.js && node src/mac-disc.test.js",
     "probe:makemkv": "node src/makemkv-probe.js",
     "pack": "electron-builder --dir --publish never",
     "dist": "electron-builder --publish never",

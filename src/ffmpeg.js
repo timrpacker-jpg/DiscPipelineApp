@@ -17,6 +17,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { exitMessage } = require('./exit-reason');
 
 // --- locating the binaries ---------------------------------------
 //
@@ -82,9 +83,9 @@ function probeFile(filePath) {
     child.on('error', (err) =>
       reject(taggedError(err.message, 'FFPROBE_SPAWN_FAILED')),
     );
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (code !== 0) {
-        reject(taggedError(`ffprobe exited ${code}\n${stderr}`, 'FFPROBE_FAILED'));
+        reject(taggedError(exitMessage('ffprobe', code, signal, stderr), 'FFPROBE_FAILED'));
         return;
       }
       try {
@@ -240,7 +241,7 @@ function makeProxy({ srcPath, destPath, height = 360, durationSeconds, onProgres
     child.on('error', (err) =>
       reject(taggedError(err.message, 'FFMPEG_SPAWN_FAILED')),
     );
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (cancelled) {
         safeUnlink(destPath);
         reject(taggedError('Proxy generation cancelled.', 'CANCELLED'));
@@ -248,7 +249,7 @@ function makeProxy({ srcPath, destPath, height = 360, durationSeconds, onProgres
       }
       if (code !== 0 || !fs.existsSync(destPath)) {
         safeUnlink(destPath);
-        reject(taggedError(`ffmpeg exited ${code}\n${stderrTail}`, 'FFMPEG_FAILED'));
+        reject(taggedError(exitMessage('ffmpeg', code, signal, stderrTail), 'FFMPEG_FAILED'));
         return;
       }
       resolve({ path: destPath, sizeBytes: fs.statSync(destPath).size });

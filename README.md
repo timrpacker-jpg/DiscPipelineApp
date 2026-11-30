@@ -39,11 +39,22 @@ exporting. It's meant for making personal backups of discs you own.
   untouched (MKV only).
 - Optionally deletes the ripped files afterwards (only files the app made).
 
-Also: one-click disc eject, and **Check for updates** inside the installed
-Windows app.
+Also: one-click disc eject, **Check for updates** inside the installed
+Windows app, and **Show log** (top-right corner) for when something goes
+wrong.
 
-Your project (sources, cuts, clip order) lives in memory only — closing the
-app clears it. Ripped and exported files are ordinary files on disk.
+Your project (sources, cuts, clip order) lives in memory only — quitting the
+app clears it. (On a Mac, closing the window only hides it; Cmd-Q quits.)
+Ripped and exported files are ordinary files on disk.
+
+## When something goes wrong: the log
+
+Click **Show log** in the top-right corner. The log notes each launch
+(version, and whether MakeMKV, ffmpeg and ffprobe were found and run) and
+every failure, in plain text. It lives at:
+
+- Mac: `~/Library/Logs/Disc Pipeline/main.log`
+- Windows: `%APPDATA%\Disc Pipeline\logs\main.log`
 
 ## Install
 
@@ -56,15 +67,40 @@ It isn't code-signed yet, so Windows SmartScreen will warn on first run
 bundling it. The app tells you if it can't find it. ffmpeg and ffprobe are
 bundled.
 
-Mac: installers can be built (see below) but aren't signed or notarized, so
-macOS Gatekeeper currently blocks them, and in-app updating doesn't apply.
+### Mac (Apple Silicon)
+
+The Mac app isn't on the Releases page yet: build it with the **Build
+installers** workflow (Actions tab → Run workflow) and download the
+`mac-installer` artifact, which holds the `.dmg`. It's signed only with a
+free "ad-hoc" signature, not a paid Apple one, so:
+
+- **Always move the `.dmg`, never a loose `Disc Pipeline.app` folder.** An
+  app copied through Windows or a USB stick loses the links and permissions
+  inside it and won't open. The `.dmg` is a single file that keeps it intact.
+- **Copied from a USB stick:** opens normally (macOS only checks files that
+  were downloaded).
+- **Downloaded in a browser:** macOS blocks the first launch. Try to open it
+  once, then go to System Settings → Privacy & Security and click **Open
+  Anyway**. (Right-click → Open no longer gets round this on recent macOS.)
+  Or, in Terminal, after dragging it to Applications:
+  `xattr -dr com.apple.quarantine "/Applications/Disc Pipeline.app"`
+- Install **MakeMKV for Mac** separately, into Applications. It has the
+  same beta key / registration as on Windows.
+- Expect macOS to ask permission the first time the app uses a disc or a
+  folder like Documents or Desktop. Say yes, or the rip or export can't
+  read or write there.
+- No in-app updates on the Mac: replacing a Mac app in place needs a paid
+  Apple developer certificate. Install a new `.dmg` over the old one.
+
+Disc detection and eject on the Mac haven't been tried on a real Mac yet.
+If they misbehave, the log (above) says what macOS answered.
 
 ## Run from source
 
 ```
 npm install
 npm start          # or double-click run.bat on Windows
-npm test           # disc-classification tests
+npm test           # disc-classification and Mac disc-parsing tests
 ```
 
 `npm run probe:makemkv` prints what MakeMKV reports for the inserted disc
@@ -79,7 +115,14 @@ npm run pack       # unpacked app folder, fast, for smoke tests
 ```
 
 The **Build installers** workflow (Actions tab → Run workflow) builds the
-Windows and Mac installers on GitHub and attaches them to the run.
+Windows and Mac installers on GitHub and attaches them to the run. On the
+Mac it then smoke-tests the finished app: checks the signatures, checks
+everything is built for Apple Silicon, runs the bundled ffmpeg and ffprobe,
+and runs the app's own `--smoke-test` (which checks its tools and quits).
+Gatekeeper's `spctl` reports "rejected" there; that's expected without a
+paid Apple certificate.
+
+Never build or zip the Mac app on Windows — it breaks the app bundle.
 
 ## Releasing an update
 
@@ -102,7 +145,10 @@ won't restart mid-rip or mid-export.
   process (the page has no Node access).
 - `src/makemkv.js`, `src/ffmpeg.js`, `src/exporter.js` — the MakeMKV, ffmpeg
   and export wrappers. `src/settings.js` — storage folders and disk-space
-  checks. `src/updater.js` — in-app updates.
+  checks. `src/updater.js` — in-app updates. `src/log.js` — the log file.
+  `src/mac-disc.js` — reading the Mac's disc tools.
+- `scripts/after-sign-mac.js` — free ad-hoc signing of the Mac app and its
+  bundled ffmpeg / ffprobe.
 - `src/renderer/` — the UI: one module per screen (`rip.js`, `trim.js`,
   `export.js`), the shared project model (`project.js`, `store.js`,
   `sources.js`) and `disc-classify.js` (movie / TV / unsure guess).

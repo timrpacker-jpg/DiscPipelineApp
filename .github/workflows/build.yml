@@ -10,6 +10,7 @@ on:
 jobs:
   build:
     strategy:
+      fail-fast: false # a Mac failure shouldn't throw away the Windows build
       matrix:
         include:
           - os: windows-latest
@@ -27,7 +28,54 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
+      - run: npm test
       - run: npm run ${{ matrix.script }}
+
+      # Nobody can run a Mac from Windows, so check as much as possible here,
+      # on GitHub's Apple Silicon Mac, before the .dmg goes anywhere near
+      # one: open the .dmg, check the signatures, check everything is built
+      # for Apple Silicon, and actually run the bundled ffmpeg / ffprobe and
+      # the app's own --smoke-test.
+      - name: Smoke-test the Mac app
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=$(ls dist/*.dmg | head -n 1)
+          mnt=$(mktemp -d)
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt"
+          app="$mnt/Disc Pipeline.app"
+          mods="$app/Contents/Resources/app.asar.unpacked/node_modules"
+          ffmpeg="$mods/ffmpeg-static/ffmpeg"
+          ffprobe="$mods/ffprobe-static/bin/darwin/arm64/ffprobe"
+
+          echo "== signatures"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --verify --verbose=2 "$ffmpeg"
+          codesign --verify --verbose=2 "$ffprobe"
+
+          echo "== built for Apple Silicon"
+          for bin in "$app/Contents/MacOS/Disc Pipeline" "$ffmpeg" "$ffprobe"; do
+            out=$(file "$bin")
+            echo "$out"
+            [[ "$out" == *arm64* ]] || { echo "::error::not arm64: $bin"; exit 1; }
+          done
+
+          echo "== bundled tools run"
+          # (captured first: piping straight into `head` can cut the program
+          # off mid-write and fail the step for no real reason)
+          v=$("$ffmpeg" -version); echo "${v%%$'\n'*}"
+          v=$("$ffprobe" -version); echo "${v%%$'\n'*}"
+
+          echo "== the app's own check"
+          "$app/Contents/MacOS/Disc Pipeline" --smoke-test
+
+          echo "== Gatekeeper (expected to say rejected: no paid Apple certificate)"
+          spctl --assess --type execute -vv "$app" || true
+
+          hdiutil detach "$mnt"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

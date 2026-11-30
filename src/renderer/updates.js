@@ -1,7 +1,8 @@
-// The "v0.0.2 · Check for updates" control in the top-right corner. One
-// button that walks through the whole update: check -> "Update to vX" ->
-// downloading -> "Restart to update". Nothing happens without a click, and
-// it only appears where in-app updating works (see src/updater.js).
+// The "v0.0.2 · Check for updates · Show log" control in the top-right
+// corner. One button that walks through the whole update: check -> "Update
+// to vX" -> downloading -> "Restart to update". Nothing happens without a
+// click, and the update button only appears where in-app updating works
+// (see src/updater.js). The version and "Show log" appear everywhere.
 
 (function () {
   const api = window.discPipeline;
@@ -113,10 +114,24 @@
 
   api.onUpdateStatus(setStatus);
 
+  // "Show log" is there everywhere (Mac included): it opens the app's log
+  // file, the first thing to look at when something silently doesn't work.
+  const logBtn = $('show-log-btn');
+  logBtn.addEventListener('click', async () => {
+    const res = await api.showLog().catch((err) => ({ ok: false, error: err.message }));
+    if (res?.ok) return;
+    logBtn.textContent = 'Couldn’t open the log';
+    logBtn.title = res?.error || '';
+    setTimeout(() => {
+      logBtn.textContent = 'Show log';
+    }, 4000);
+  });
+
   api.getUpdateInfo().then((info) => {
-    if (!info?.supported) return; // running from source, or not Windows
     $('update-version').textContent = `v${info.version}`;
     chip.hidden = false;
+    if (!info?.supported) return; // running from source, or not Windows
+    btn.hidden = false;
     if (info.state && info.state !== 'idle') status = info;
     render();
 

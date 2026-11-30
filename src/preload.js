@@ -51,6 +51,9 @@ contextBridge.exposeInMainWorld('discPipeline', {
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
 
+  // the app's log file (src/log.js)
+  showLog: () => ipcRenderer.invoke('app:showLog'),
+
   // Progress events. Each returns an unsubscribe function so the renderer
   // can't accumulate duplicate listeners.
   onRipProgress: (cb) => subscribe('rip:progress', cb),

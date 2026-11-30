@@ -15,6 +15,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen, powerSaveB
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { Readable } = require('node:stream');
@@ -23,9 +24,24 @@ const makemkv = require('./makemkv');
 const ffmpeg = require('./ffmpeg');
 const exporter = require('./exporter');
 const settings = require('./settings');
+const log = require('./log');
+const { exitMessage } = require('./exit-reason');
+const { parseDrutilStatus, parseDiskutilVolumeName } = require('./mac-disc');
 const { registerUpdater } = require('./updater');
 
 const MAKEMKV_DOWNLOAD_URL = 'https://www.makemkv.com/download/';
+
+// `--smoke-test`: start, check the bundled tools actually run, print the
+// result and quit — no window. The Mac build on GitHub runs this against
+// the finished app, so a broken bundle is caught before it reaches a Mac.
+const SMOKE_TEST = process.argv.includes('--smoke-test');
+
+// Anything that slips past every other error handler still gets written
+// down, so a "nothing happened" has a reason in the log.
+process.on('uncaughtException', (err) => log.error('Unexpected error', err?.stack || err));
+process.on('unhandledRejection', (reason) =>
+  log.error('Unhandled failure', reason?.stack || String(reason)),
+);
 
 // A rip or export can run for an hour with nobody at the keyboard, and Windows
 // will happily put the PC to sleep mid-job. Hold the system awake (the screen
@@ -42,6 +58,7 @@ function keepAwake() {
 }
 
 let mainWindow = null;
+let quitting = false; // set once the app is really quitting (see the Mac close handling)
 let activeRip = null; // in-flight ripTitles() promise
 const activeProxies = new Map(); // sourceId -> in-flight makeProxy() promise
 
@@ -194,11 +211,35 @@ function createWindow() {
   };
   mainWindow.on('move', rememberBounds);
   mainWindow.on('resize', rememberBounds);
-  mainWindow.on('close', () => {
+  mainWindow.on('close', (event) => {
     if (mainWindow && !mainWindow.isMinimized() && !mainWindow.isMaximized()) {
       settings.saveSync({ windowBounds: mainWindow.getBounds() });
     }
+    // On a Mac, closing the window doesn't quit the app (Cmd-Q does). Hide
+    // it instead of destroying it: the project, and any rip or export in
+    // progress, live in this window, and clicking the Dock icon should
+    // bring them back rather than a blank new window.
+    if (process.platform === 'darwin' && !quitting) {
+      event.preventDefault();
+      if (mainWindow.isFullScreen()) {
+        mainWindow.once('leave-full-screen', () => mainWindow?.hide());
+        mainWindow.setFullScreen(false);
+      } else {
+        mainWindow.hide();
+      }
+    }
   });
+
+  // Errors inside the page itself (a bug in the UI code) go in the log too.
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 3) log.error('Page error', `${message} (${path.basename(sourceId || '')}:${line})`);
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) =>
+    log.error('The window’s page stopped', details),
+  );
+  mainWindow.webContents.on('preload-error', (_event, _path, err) =>
+    log.error('The page bridge failed to load', err),
+  );
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -207,9 +248,16 @@ function createWindow() {
 
 // --- disc ---------------------------------------------------------
 
-ipcMain.handle('disc:scan', async (_event, discIndex = 0) =>
-  makemkv.scanDisc(discIndex),
-);
+ipcMain.handle('disc:scan', async (_event, discIndex = 0) => {
+  log.info('Reading disc with MakeMKV', { discIndex });
+  const result = await makemkv.scanDisc(discIndex);
+  if (result.error) {
+    log[result.error.code === 'NO_DISC' ? 'warn' : 'error']('Disc read failed', result.error);
+  } else {
+    log.info('Disc read', { titles: result.titles?.length ?? 0 });
+  }
+  return result;
+});
 ipcMain.handle('makemkv:locate', async () => ({ path: makemkv.findMakemkvcon() }));
 
 // A fast, OS-level "is there a disc in the drive" check — no MakeMKV, no
@@ -226,10 +274,23 @@ function runFor(cmd, args, timeout = 8000) {
 // can take several seconds on a USB drive, so eject from a screen that
 // doesn't know the drive (Trim, Export) uses this instead of asking again.
 let lastDiscDevice = null;
+let lastPresenceNote = null;
 
 async function checkDiscPresence() {
   const result = await checkDiscPresenceUncached();
   if (result.device) lastDiscDevice = result.device;
+
+  // The check runs every couple of seconds; only note it when the answer
+  // changes, so the log shows the disc going in and out, not a flood.
+  const note = result.unknown
+    ? `couldn’t tell (${result.reason || 'no answer'})`
+    : result.hasDisc
+      ? `disc in ${result.device || 'the drive'}${result.volumeLabel ? ` named "${result.volumeLabel}"` : ''}`
+      : 'no disc';
+  if (note !== lastPresenceNote) {
+    lastPresenceNote = note;
+    (result.unknown ? log.warn : log.info)(`Disc check: ${note}`);
+  }
   return result;
 }
 
@@ -252,7 +313,9 @@ async function checkDiscPresenceUncached() {
     // A failed or timed-out check is "couldn't tell", NOT "no disc" — the
     // screen keeps showing whatever it already was instead of flipping to
     // "no disc" because the drive was busy for a moment.
-    if (err) return { hasDisc: false, device: null, volumeLabel: null, unknown: true };
+    if (err) {
+      return { hasDisc: false, device: null, volumeLabel: null, unknown: true, reason: err.message };
+    }
     let rows = [];
     try {
       const parsed = JSON.parse(stdout || '[]');
@@ -269,11 +332,22 @@ async function checkDiscPresenceUncached() {
   }
 
   if (process.platform === 'darwin') {
+    // Untested on a real Mac so far — see src/mac-disc.js.
     const { err, stdout } = await runFor('drutil', ['status']);
-    if (err) return { hasDisc: false, device: null, volumeLabel: null };
-    const hasDisc = /Type:\s*\S/.test(stdout) && !/no media/i.test(stdout);
-    const name = /Name:\s*(.+)/.exec(stdout)?.[1]?.trim() || null;
-    return { hasDisc, device: null, volumeLabel: name };
+    // As on Windows: a failed check is "couldn't tell", not "no disc".
+    if (err) {
+      return { hasDisc: false, device: null, volumeLabel: null, unknown: true, reason: err.message };
+    }
+    const status = parseDrutilStatus(stdout);
+    if (!status.hasDisc) return { hasDisc: false, device: null, volumeLabel: null };
+    // drutil's "Name:" is the device (/dev/disk4); the disc's own title
+    // comes from diskutil.
+    let volumeLabel = null;
+    if (status.device) {
+      const info = await runFor('diskutil', ['info', status.device]);
+      if (!info.err) volumeLabel = parseDiskutilVolumeName(info.stdout);
+    }
+    return { hasDisc: true, device: status.device, volumeLabel };
   }
 
   // Not a target platform — don't block the flow on a check we can't do
@@ -309,15 +383,35 @@ ipcMain.handle('disc:eject', async (_event, device) => {
     const letters = (d) => String(d || '').replace(/[^A-Za-z]/g, '');
     let drive = letters(device) || letters(lastDiscDevice);
     if (!drive) drive = letters((await checkDiscPresence()).device);
-    if (!drive) return { ok: false, error: 'No drive to eject.' };
-    return run('powershell', [
+    if (!drive) {
+      log.warn('Eject: no drive found');
+      return { ok: false, error: 'No drive to eject.' };
+    }
+    const result = await run('powershell', [
       '-NoProfile',
       '-Command',
       `(New-Object -comObject Shell.Application).Namespace(17).ParseName('${drive}:').InvokeVerb('Eject')`,
     ]);
+    if (!result.ok) log.warn('Eject failed', result.error);
+    return result;
   }
   if (process.platform === 'darwin') {
-    return run('drutil', ['tray', 'eject']);
+    // Untested on a real Mac. `drutil eject` unmounts and ejects (tray or
+    // slot drives alike); if the drive won't take that, ask diskutil, then
+    // just try opening the tray.
+    const dev = String(device || '').startsWith('/dev/') ? device : lastDiscDevice;
+    const attempts = [
+      ['drutil', ['eject']],
+      ...(dev ? [['diskutil', ['eject', dev]]] : []),
+      ['drutil', ['tray', 'eject']],
+    ];
+    let last = null;
+    for (const [cmd, args] of attempts) {
+      last = await run(cmd, args);
+      if (last.ok) return last;
+      log.warn(`Eject: ${cmd} ${args.join(' ')} failed`, last.error);
+    }
+    return last;
   }
   return run('eject', device ? [device] : []);
 });
@@ -379,6 +473,7 @@ ipcMain.handle(
     };
 
     const releaseAwake = keepAwake();
+    log.info('Rip started', { discName, titles: titleIds ?? titleSpec, destDir });
     try {
       activeRip =
         Array.isArray(titleIds) && titleIds.length
@@ -397,10 +492,12 @@ ipcMain.handle(
               onProgress: (p) => send('rip:progress', p),
             });
       const { files } = await activeRip;
+      log.info('Rip finished', { files: files.length });
       send('rip:done', { files, destDir });
       return { ok: true, files, destDir };
     } catch (err) {
       const payload = { code: err.code ?? 'RIP_FAILED', message: err.message };
+      (payload.code === 'CANCELLED' ? log.info : log.error)('Rip stopped', payload);
       send('rip:error', payload);
       return { ok: false, error: payload };
     } finally {
@@ -427,6 +524,7 @@ ipcMain.handle('probe:file', async (_event, filePath) => {
   try {
     return { ok: true, ...(await ffmpeg.probeFile(filePath)) };
   } catch (err) {
+    log.error(`Couldn’t read ${path.basename(String(filePath))}`, err);
     return { ok: false, error: { code: err.code ?? 'PROBE_FAILED', message: err.message } };
   }
 });
@@ -459,6 +557,7 @@ ipcMain.handle('files:deleteMany', async (_event, filePaths) => {
     try {
       await fsp.rm(p, { force: true });
     } catch (err) {
+      log.warn(`Couldn’t delete ${p}`, err);
       failed.push({ path: p, message: err.message });
     }
   }
@@ -516,6 +615,9 @@ ipcMain.handle('proxy:generate', async (event, { sourceId, srcPath, durationSeco
     const { path: proxyPath } = await job;
     return { ok: true, proxyPath, durationSeconds: dur ?? null };
   } catch (err) {
+    if (err.code !== 'CANCELLED') {
+      log.error(`Preview build failed for ${path.basename(String(srcPath))}`, err);
+    }
     return {
       ok: false,
       error: { code: err.code ?? 'PROXY_FAILED', message: err.message },
@@ -572,6 +674,7 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
   };
 
   const releaseAwake = keepAwake();
+  log.info('Export started', { files: jobs?.length ?? 0, format, quality, exportDir });
   try {
     activeExport = exporter.runExport({
       jobs,
@@ -582,10 +685,12 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
       onProgress: (p) => send('export:progress', p),
     });
     const { files } = await activeExport;
+    log.info('Export finished', { files: files.length });
     send('export:done', { files, destDir: exportDir });
     return { ok: true, files, destDir: exportDir };
   } catch (err) {
     const payload = { code: err.code ?? 'EXPORT_FAILED', message: err.message };
+    (payload.code === 'CANCELLED' ? log.info : log.error)('Export stopped', payload);
     send('export:error', payload);
     return { ok: false, error: payload };
   } finally {
@@ -605,9 +710,91 @@ ipcMain.handle('export:reveal', async () => {
   await shell.openPath(exportDir);
 });
 
+// --- the log + self-check ----------------------------------------
+
+// Opens the log file in the system's viewer (Notepad on Windows, Console
+// on a Mac); if that fails, shows it in Explorer / Finder instead.
+ipcMain.handle('app:showLog', async () => {
+  const file = log.path();
+  if (!fs.existsSync(file)) log.info('Log opened');
+  const problem = await shell.openPath(file);
+  if (!problem) return { ok: true, path: file };
+  log.warn('Couldn’t open the log file directly', problem);
+  shell.showItemInFolder(file);
+  return { ok: true, path: file };
+});
+
+// Run a bundled tool with -version: proves it's there, allowed to run
+// (signed, right processor type) and working.
+function toolVersion(exe) {
+  return new Promise((resolve) => {
+    if (!exe) return resolve({ path: null, ok: false, error: 'not found' });
+    execFile(exe, ['-version'], { timeout: 15000 }, (err, stdout) => {
+      if (err) {
+        resolve({
+          path: exe,
+          ok: false,
+          error: err.signal ? exitMessage(path.basename(exe), null, err.signal) : err.message,
+        });
+      } else {
+        resolve({ path: exe, ok: true, version: String(stdout).split(/\r?\n/)[0] });
+      }
+    });
+  });
+}
+
+async function selfCheck() {
+  const [ffmpegInfo, ffprobeInfo] = await Promise.all([
+    toolVersion(ffmpeg.ffmpegPath()),
+    toolVersion(ffmpeg.ffprobePath()),
+  ]);
+  return {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    os: os.release(),
+    packaged: app.isPackaged,
+    makemkvcon: makemkv.findMakemkvcon() ?? 'not found in the usual places',
+    ffmpeg: ffmpegInfo,
+    ffprobe: ffprobeInfo,
+    log: log.path(),
+  };
+}
+
+async function logStartup() {
+  const info = await selfCheck();
+  log.info(`Disc Pipeline ${info.version} started`, {
+    platform: info.platform,
+    arch: info.arch,
+    os: info.os,
+    packaged: info.packaged,
+  });
+  log.info('MakeMKV', info.makemkvcon);
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    const t = info[name];
+    if (t.ok) log.info(name, `${t.path} — ${t.version}`);
+    else log.error(`${name} can’t run`, `${t.path ?? '(no path)'} — ${t.error}`);
+  }
+}
+
+async function runSmokeTest() {
+  let ok = false;
+  try {
+    const info = await selfCheck();
+    ok = info.ffmpeg.ok && info.ffprobe.ok;
+    fs.writeSync(1, `${JSON.stringify(info, null, 2)}\n`);
+    fs.writeSync(1, ok ? 'SMOKE TEST PASSED\n' : 'SMOKE TEST FAILED\n');
+  } catch (err) {
+    fs.writeSync(2, `SMOKE TEST CRASHED: ${err?.stack || err}\n`);
+  }
+  app.exit(ok ? 0 : 1);
+}
+
 // --- app lifecycle -------------------------------------------
 
 app.whenReady().then(() => {
+  if (SMOKE_TEST) return runSmokeTest();
+
   registerMediaProtocol();
   registerUpdater({
     getWindow: () => mainWindow,
@@ -615,8 +802,12 @@ app.whenReady().then(() => {
     isBusy: () => !!activeRip || !!activeExport,
   });
   createWindow();
+  logStartup().catch((err) => log.error('Startup check failed', err));
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    // Mac: clicking the Dock icon brings back the hidden window (with its
+    // project and any rip in progress) rather than starting a fresh one.
+    if (mainWindow) mainWindow.show();
+    else if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
@@ -625,6 +816,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   activeRip?.cancel?.();
   activeExport?.cancel?.();
   for (const job of activeProxies.values()) job.cancel?.();

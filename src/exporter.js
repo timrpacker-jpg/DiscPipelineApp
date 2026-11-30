@@ -18,6 +18,7 @@
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const { exitMessage } = require('./exit-reason');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -90,10 +91,10 @@ function runFfmpeg(args, { onSeconds, onChild } = {}) {
       err.code = err.code === 'ENOENT' ? 'FFMPEG_NOT_FOUND' : 'FFMPEG_SPAWN_FAILED';
       reject(err);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (code === 0) resolve();
       else {
-        const e = new Error(`ffmpeg exited ${code}\n${tail}`);
+        const e = new Error(exitMessage('ffmpeg', code, signal, tail));
         e.code = 'FFMPEG_FAILED';
         reject(e);
       }

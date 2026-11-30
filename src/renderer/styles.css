@@ -118,6 +118,10 @@ body {
 .update-btn.problem {
   color: var(--amber-text);
 }
+.update-btn.subtle {
+  font-weight: 500;
+  color: var(--text-faint);
+}
 
 /* ---- Screens ---- */
 .screen {

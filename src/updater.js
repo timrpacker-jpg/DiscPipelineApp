@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, ipcMain } = require('electron');
 const { autoUpdater } = require('electron-updater');
+const log = require('./log');
 
 function registerUpdater({ getWindow, isBusy }) {
   // Testing only: a copy run from source (never the installed app) can be
@@ -60,8 +61,9 @@ function registerUpdater({ getWindow, isBusy }) {
   );
   autoUpdater.on('error', (err) => {
     // The raw message is a wall of HTTP detail; the person clicking a
-    // button wants to know what to do about it.
+    // button wants to know what to do about it. The log keeps the detail.
     const text = String(err?.message ?? err);
+    log.warn('Update check failed', text.slice(0, 500));
     const offline = /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ECONNRESET|EAI_AGAIN|net::/i.test(text);
     const noneYet = /404|no published versions|Cannot find latest/i.test(text);
     push({
