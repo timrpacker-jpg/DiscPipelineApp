@@ -24,6 +24,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ffmpeg = require('./ffmpeg');
+const { planTracks, aacBitrate } = require('./tracks');
 
 const QUALITY = {
   lossless: { copy: true, label: 'Full Lossless' },
@@ -98,16 +99,46 @@ function planOutputs(jobs, ext, destDir, onClash = 'replace') {
   });
 }
 
-// What an export with these settings would write — for the Export screen
-// to warn about name clashes before anything starts.
-function previewOutputs({ jobs, format, quality, destDir, onClash }) {
-  const ext = CONTAINER_EXT[resolveContainer(format, quality)];
-  return planOutputs(jobs, ext, destDir, onClash).map((o) => ({
-    fileName: path.basename(o.outPath),
-    replaces: o.replaces,
-    isSource: o.isSource,
-    renamedFrom: o.renamedFrom,
-  }));
+// Asks ffprobe what tracks a video has. One look per file per export
+// (and per screen check) is plenty; `cache` is a Map shared by the caller.
+function probeCached(srcPath, cache) {
+  if (!cache.has(srcPath)) cache.set(srcPath, ffmpeg.probeFile(srcPath));
+  return cache.get(srcPath);
+}
+
+async function planJobTracks(job, container, quality, cache) {
+  const probes = await Promise.all(job.clips.map((c) => probeCached(c.srcPath, cache)));
+  return planTracks(probes, { container, copy: !!QUALITY[quality]?.copy });
+}
+
+// What an export with these settings would write — for the Export and
+// Batch screens to warn about name clashes, and about any track that
+// can't be kept, before anything starts. Nothing is written.
+async function previewOutputs({ jobs, format, quality, destDir, onClash, probeCache = new Map() }) {
+  const container = resolveContainer(format, quality);
+  const ext = CONTAINER_EXT[container];
+  const plans = planOutputs(jobs, ext, destDir, onClash);
+  return Promise.all(
+    plans.map(async (o) => {
+      let tracks = null;
+      try {
+        tracks = await planJobTracks(o, container, quality, probeCache);
+      } catch {
+        /* unreadable source — the export itself will say so */
+      }
+      return {
+        fileName: path.basename(o.outPath),
+        replaces: o.replaces,
+        isSource: o.isSource,
+        renamedFrom: o.renamedFrom,
+        tracks: tracks && {
+          audio: tracks.audio.length,
+          subtitles: tracks.subtitles.length,
+          dropped: tracks.dropped,
+        },
+      };
+    }),
+  );
 }
 
 // The first "Name (n).ext" not already in the folder.
@@ -199,7 +230,16 @@ function runFfmpeg(args, { onSeconds, onChild } = {}) {
 
 // --- cutting one clip into a segment -----------------------------
 
-function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath, chapterMetaPath) {
+// `tracks` comes from planTracks (src/tracks.js): which audio and subtitle
+// tracks this output keeps. `keepChapters` keeps the source's own chapters
+// (a whole-file conversion, where they still line up).
+function cutArgs(
+  { srcPath, startSeconds, endSeconds },
+  quality,
+  segPath,
+  chapterMetaPath,
+  { tracks, container, keepChapters = false } = {},
+) {
   const dur = Math.max(0.05, endSeconds - startSeconds);
   const q = QUALITY[quality];
   const args = ['-ss', String(startSeconds), '-i', srcPath];
@@ -211,19 +251,22 @@ function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath, chapte
   // start limiting the metadata "input" instead of the real cut. Putting
   // -t after both inputs makes it an output option instead — same result
   // for a single output, and unambiguous either way.
-  //
-  // Adding this second input also changes ffmpeg's default stream
-  // selection (from "everything in the one input" to "one stream per
-  // type, best input"), so an explicit -map is needed to keep every
-  // audio/subtitle track once there's a second input in the picture.
   if (chapterMetaPath) args.push('-f', 'ffmetadata', '-i', chapterMetaPath);
   args.push('-t', String(dur));
 
+  // Every track is named explicitly. Left to itself ffmpeg picks ONE video,
+  // ONE audio and ONE subtitle track, quietly dropping the rest — which is
+  // how extra languages and subtitles used to go missing. "V" (capital) is
+  // real video, not cover art.
+  const plan = tracks ?? { audio: [{ index: 0, channels: 2 }], subtitles: [], attachments: false };
+  args.push('-map', q.copy ? '0:V?' : '0:V:0?');
+  for (const a of plan.audio) args.push('-map', `0:a:${a.index}`);
+  for (const sub of plan.subtitles) args.push('-map', `0:s:${sub.index}`);
+  if (plan.attachments) args.push('-map', '0:t?');
+
   if (q.copy) {
-    if (chapterMetaPath) args.push('-map', '0');
     args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero');
   } else {
-    args.push('-map', '0:v:0', '-map', '0:a:0?');
     if (q.maxHeight) args.push('-vf', `scale=-2:'min(${q.maxHeight},ih)'`);
     args.push(
       '-c:v', 'libx264',
@@ -231,10 +274,18 @@ function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath, chapte
       '-preset', q.preset,
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac',
-      '-b:a', '192k',
       '-ar', '48000',
-      '-ac', '2',
     );
+    // Each audio track keeps its own channel layout (5.1 stays 5.1), with
+    // enough bitrate for it. -ac per track also makes merged pieces agree.
+    plan.audio.forEach((a, i) => {
+      args.push(`-ac:a:${i}`, String(a.channels), `-b:a:${i}`, aacBitrate(a.channels));
+    });
+    if (plan.subtitles.length) {
+      // MKV holds any subtitle as-is; MP4/MOV need their own text format.
+      args.push('-c:s', container === 'mkv' ? 'copy' : 'mov_text');
+    }
+    if (plan.attachments) args.push('-c:t', 'copy');
   }
   // Chapters are their own thing in ffmpeg, separate from -map_metadata
   // (which only covers file/stream tags) — -map_chapters is what actually
@@ -247,8 +298,10 @@ function cutArgs({ srcPath, startSeconds, endSeconds }, quality, segPath, chapte
   // chapters survive within the cut — which, re-based to a five-minute
   // clip pulled from a two-hour film, is a stray "Chapter 5" pointing at
   // nothing in particular. Worse than no chapters at all, so a clip with
-  // nothing to say explicitly gets none.
+  // nothing to say explicitly gets none. The exception is converting a
+  // whole file, where the source's chapters still fit exactly.
   if (chapterMetaPath) args.push('-map_metadata', '0', '-map_chapters', '1');
+  else if (keepChapters) args.push('-map_metadata', '0', '-map_chapters', '0');
   else args.push('-map_chapters', '-1');
   args.push(segPath);
   return { args, dur };
@@ -340,7 +393,9 @@ function runExport({
 
     // mkdir on an existing drive root ("D:\") throws EPERM on Windows.
     if (!fs.existsSync(destDir)) await fsp.mkdir(destDir, { recursive: true });
-    const ext = CONTAINER_EXT[resolveContainer(format, quality)];
+    const container = resolveContainer(format, quality);
+    const ext = CONTAINER_EXT[container];
+    const probeCache = new Map();
     const withPaths = planOutputs(jobs, ext, destDir, onClash).map((job) => {
       const tmpPath = path.join(
         destDir,
@@ -382,10 +437,15 @@ function runExport({
 
     async function exportJob(job, jobIndex) {
       const chapterMetaPath = await writeChapterMeta(job, tmpDir);
+      const tracks = await planJobTracks(job, container, quality, probeCache);
+      const trackOpts = { tracks, container };
 
       // one clip -> cut straight to the output
       if (job.clips.length === 1) {
-        const { args, dur } = cutArgs(job.clips[0], quality, job.tmpPath, chapterMetaPath);
+        const { args, dur } = cutArgs(job.clips[0], quality, job.tmpPath, chapterMetaPath, {
+          ...trackOpts,
+          keepChapters: !!job.keepSourceChapters,
+        });
         await runFfmpeg(args, {
           onChild: (c) => (currentChild = c),
           onSeconds: (s) => report(Math.min(s, dur)),
@@ -401,7 +461,7 @@ function runExport({
       for (let i = 0; i < job.clips.length; i++) {
         if (cancelled) throw cancelError();
         const segPath = path.join(tmpDir, `seg-${jobIndex}-${i}.${ext}`);
-        const { args, dur } = cutArgs(job.clips[i], quality, segPath);
+        const { args, dur } = cutArgs(job.clips[i], quality, segPath, null, trackOpts);
         await runFfmpeg(args, {
           onChild: (c) => (currentChild = c),
           onSeconds: (s) => report(Math.min(s, dur)),
@@ -417,6 +477,8 @@ function runExport({
         segPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'),
         'utf8',
       );
+      // -map 0: every track the pieces carry. Without it, joining picks one
+      // audio and one subtitle track and drops the rest.
       const concatArgs = ['-f', 'concat', '-safe', '0', '-i', listPath];
       if (chapterMetaPath) {
         concatArgs.push(
@@ -424,6 +486,7 @@ function runExport({
           '-map', '0', '-map_metadata', '0', '-map_chapters', '1',
         );
       } else {
+        concatArgs.push('-map', '0');
         // The segments are never cut with chapters of their own (chapters
         // for a merged job apply once, here, to the whole thing) — but
         // make the "none" case explicit rather than relying on that.

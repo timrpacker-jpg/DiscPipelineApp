@@ -1640,6 +1640,137 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* "Keeps all 3 audio tracks…" — or, amber, what can't be kept */
+.tracks-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  margin-top: 8px;
+}
+.tracks-note.warn {
+  color: var(--amber-text);
+  background: var(--amber-soft);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+/* ---- Batch Convert ---- */
+.batch-list {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-radius: 14px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+.batch-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+.batch-row:last-child {
+  border-bottom: none;
+}
+.batch-info {
+  min-width: 0;
+}
+.batch-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.batch-meta {
+  font-size: 12px;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.batch-row[data-state='unreadable'] .batch-meta,
+.batch-error {
+  color: var(--amber-text);
+}
+.batch-status {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.batch-row[data-state='working'] .batch-status {
+  color: var(--accent);
+}
+.batch-row[data-state='done'] .batch-status {
+  color: #2f9e55;
+}
+.batch-row[data-state='failed'] .batch-status {
+  color: var(--amber-text);
+}
+.batch-error,
+.batch-error-details {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.batch-error-details {
+  max-width: none;
+  margin-top: 4px;
+}
+.batch-row .batch-error-details summary {
+  text-align: left;
+}
+.batch-remove {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-faint);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-family: var(--sans);
+}
+.batch-remove:hover {
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.05);
+}
+.batch-list-actions {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 8px;
+}
+.batch-folder-row {
+  margin-top: 8px;
+}
+.batch-progress {
+  margin-top: 20px;
+}
+.batch-progress-text {
+  text-align: center;
+}
+#batch-running,
+#batch-finished,
+.batch-back {
+  text-align: center;
+}
+.batch-summary {
+  margin-top: 18px;
+  font-size: 14px;
+  color: var(--text-dim);
+  text-align: center;
+}
+#batch-finished .btn-primary {
+  margin-top: 18px;
+}
+.batch-back {
+  display: block;
+  margin: 10px auto 0;
+}
+
 /* "Export failed": the raw technical text, tucked away until asked for */
 .error-details {
   margin-top: 14px;

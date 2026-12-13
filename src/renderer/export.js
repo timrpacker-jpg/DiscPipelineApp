@@ -102,9 +102,25 @@
       );
     }
     if (seq !== clashSeq) return; // settings changed while we were asking
+    renderTracks(replaceOuts);
     clashes = replaceOuts.filter((o) => o.replaces);
     keepRenames = keepOuts.filter((o) => o.renamedFrom);
     renderClash();
+  }
+
+  // "Keeps all 3 audio tracks and 2 subtitle tracks", or what can't be kept.
+  function renderTracks(outputs) {
+    const label = choice.quality === 'lossless' ? 'MKV' : choice.format.toUpperCase();
+    const note = window.Estimate.trackNote(
+      outputs.map((o) => o.tracks),
+      label,
+      { merged: Store.project?.outputMode === 'merged' },
+    );
+    const el = $('export-tracks');
+    el.hidden = !note;
+    if (!note) return;
+    el.textContent = note.text;
+    el.classList.toggle('warn', note.warn);
   }
 
   function renderClash() {
@@ -213,7 +229,7 @@
     const timeGuess =
       choice.quality === 'lossless'
         ? 'a few minutes'
-        : `about ${humanDuration(totalSec * reencodeTimeFactor(choice.quality))}`;
+        : `about ${humanDuration(totalSec * window.Estimate.timeFactor(choice.quality))}`;
     $('export-est').textContent = `${cap(timeGuess)} · ${humanBytes(bytes)} total`;
 
     const conflict = losslessMergeConflict(jobs);
@@ -233,37 +249,32 @@
     refreshClashes();
   }
 
-  // rough re-encode speed: multiple of realtime it takes to encode
-  function reencodeTimeFactor(q) {
-    return q === 'high' ? 1.4 : q === 'medium' ? 0.7 : 0.5;
-  }
-
-  // Rough target bitrates (H.264), in bytes/sec, for 720p. Scaled by
-  // pixel count for other resolutions. Hence the "~" in the UI.
-  const REENCODE_BPS_720P = { high: 500_000, medium: 250_000, small: 90_000 };
-  const PIXELS_720P = 1280 * 720;
+  // Sizes come from window.Estimate (estimate.js), shared with Batch.
+  const itemFor = (s) => ({
+    sizeBytes: s?.sizeBytes,
+    durationSeconds: s?.durationSeconds,
+    width: s?.video?.width,
+    height: s?.video?.height,
+  });
 
   function losslessBytes(clips) {
     const bySource = new Map(Store.project.sources.map((s) => [s.id, s]));
-    return clips.reduce((sum, c) => {
-      const s = bySource.get(c.sourceId);
-      if (!s?.sizeBytes || !s?.durationSeconds) return sum;
-      return sum + s.sizeBytes * ((c.endSeconds - c.startSeconds) / s.durationSeconds);
-    }, 0);
+    return clips.reduce(
+      (sum, c) =>
+        sum + window.Estimate.losslessBytes(itemFor(bySource.get(c.sourceId)), c.endSeconds - c.startSeconds),
+      0,
+    );
   }
 
   function estimateBytes(quality, clips) {
     if (quality === 'lossless') return losslessBytes(clips);
-
     const bySource = new Map(Store.project.sources.map((s) => [s.id, s]));
-    const bps720 = REENCODE_BPS_720P[quality] ?? REENCODE_BPS_720P.medium;
-    let bytes = 0;
-    for (const c of clips) {
-      const s = bySource.get(c.sourceId);
-      const px = (s?.video?.width ?? 1280) * (s?.video?.height ?? 720);
-      const scale = quality === 'small' ? 1 : px / PIXELS_720P; // Small downscales anyway
-      bytes += bps720 * Math.max(0.15, scale) * (c.endSeconds - c.startSeconds);
-    }
+    const bytes = clips.reduce(
+      (sum, c) =>
+        sum +
+        window.Estimate.reencodeBytes(quality, itemFor(bySource.get(c.sourceId)), c.endSeconds - c.startSeconds),
+      0,
+    );
     // never estimate above lossless
     return Math.min(bytes, losslessBytes(clips) * 0.95);
   }

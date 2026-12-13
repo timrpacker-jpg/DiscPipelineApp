@@ -46,6 +46,14 @@ contextBridge.exposeInMainWorld('discPipeline', {
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   revealExportDir: () => ipcRenderer.invoke('export:reveal'),
 
+  // batch conversion (File → Batch Convert…)
+  getBatchFolder: () => ipcRenderer.invoke('batch:folder'),
+  chooseBatchFolder: () => ipcRenderer.invoke('batch:chooseFolder'),
+  checkBatch: (opts) => ipcRenderer.invoke('batch:check', opts),
+  startBatch: (opts) => ipcRenderer.invoke('batch:start', opts),
+  cancelBatch: () => ipcRenderer.invoke('batch:cancel'),
+  revealBatchFile: (filePath) => ipcRenderer.invoke('batch:reveal', filePath),
+
   // app updates
   getUpdateInfo: () => ipcRenderer.invoke('update:info'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
@@ -65,6 +73,9 @@ contextBridge.exposeInMainWorld('discPipeline', {
   onExportDone: (cb) => subscribe('export:done', cb),
   onExportError: (cb) => subscribe('export:error', cb),
   onUpdateStatus: (cb) => subscribe('update:status', cb),
+  onBatchProgress: (cb) => subscribe('batch:progress', cb),
+  onBatchDone: (cb) => subscribe('batch:done', cb),
+  onMenuBatch: (cb) => subscribe('menu:batch', cb),
 });
 
 function subscribe(channel, cb) {

@@ -10,7 +10,7 @@
 // The renderer is sandboxed and can't run subprocesses or touch the
 // filesystem directly — it has to ask us, here, via ipcMain handlers.
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen, powerSaveBlocker } =
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, screen, powerSaveBlocker, Menu } =
   require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -668,13 +668,29 @@ ipcMain.handle('export:chooseDir', async () => {
 // What the export would write, and which names are already taken in the
 // folder — so the Export screen can ask "replace or keep both?" BEFORE
 // anything starts. Nothing is written.
+//
+// The screens ask again whenever a setting changes, so what each video
+// contains is remembered between asks (and forgotten after every export,
+// which may have replaced a file).
+let screenProbeCache = new Map();
+const forgetProbes = () => {
+  screenProbeCache = new Map();
+};
+
 ipcMain.handle('export:checkNames', async (_event, { jobs, format, quality, onClash }) => {
   const { exportDir } = settings.load();
   try {
     return {
       ok: true,
       exportDir,
-      outputs: exporter.previewOutputs({ jobs, format, quality, destDir: exportDir, onClash }),
+      outputs: await exporter.previewOutputs({
+        jobs,
+        format,
+        quality,
+        destDir: exportDir,
+        onClash,
+        probeCache: screenProbeCache,
+      }),
     };
   } catch (err) {
     log.warn('Couldn’t check export names', err);
@@ -687,6 +703,12 @@ ipcMain.handle('export:checkNames', async (_event, { jobs, format, quality, onCl
 ipcMain.handle('export:start', async (event, { jobs, format, quality, onClash = 'replace' }) => {
   if (activeExport) {
     return { ok: false, error: { code: 'BUSY', message: 'Already exporting.' } };
+  }
+  if (activeBatch) {
+    return {
+      ok: false,
+      error: { code: 'BUSY', message: 'A batch conversion is running. Let it finish, or cancel it first.' },
+    };
   }
   const { exportDir } = settings.load();
   const send = (channel, payload) => {
@@ -730,6 +752,7 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality, onClash = 
     return { ok: false, error: payload };
   } finally {
     activeExport = null;
+    forgetProbes();
     releaseAwake();
   }
 });
@@ -745,11 +768,236 @@ ipcMain.handle('export:reveal', async () => {
   await shell.openPath(exportDir);
 });
 
+// --- batch conversion --------------------------------------------
+//
+// File → Batch Convert…: many whole files, the same settings, one after
+// another. Each file is a complete export of its own (src/exporter.js), so
+// it's finished and in place before the next starts: a failure on file 9
+// costs nothing from files 1–8, and the rest still run.
+//
+// files: [{ path, durationSeconds }]
+// destMode: 'beside' (each file's own folder) | 'folder' (settings.batchDir)
+
+let activeBatch = null;
+
+const batchFolder = () => {
+  const s = settings.load();
+  return s.batchDir || s.exportDir;
+};
+const batchName = (filePath) => path.basename(filePath, path.extname(filePath));
+const batchDestDir = (filePath, destMode) =>
+  destMode === 'beside' ? path.dirname(filePath) : batchFolder();
+const batchJob = (f) => ({
+  name: batchName(f.path),
+  keepSourceChapters: true, // whole file: its own chapters still line up
+  clips: [{ srcPath: f.path, startSeconds: 0, endSeconds: f.durationSeconds }],
+});
+
+ipcMain.handle('batch:folder', async () => {
+  const batchDir = batchFolder();
+  return { batchDir, freeBytes: await settings.freeSpaceFor(batchDir) };
+});
+
+ipcMain.handle('batch:chooseFolder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose where converted videos are saved',
+    defaultPath: batchFolder(),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+  const batchDir = result.filePaths[0];
+  await settings.save({ batchDir });
+  return { canceled: false, batchDir, freeBytes: await settings.freeSpaceFor(batchDir) };
+});
+
+// Per file: its output name, whether that name is taken (and whether the
+// taken file is the original itself), and which tracks it keeps.
+ipcMain.handle('batch:check', async (_event, { files, format, quality, destMode, onClash }) => {
+  const rows = [];
+  for (const f of files ?? []) {
+    try {
+      const [o] = await exporter.previewOutputs({
+        jobs: [batchJob(f)],
+        format,
+        quality,
+        destDir: batchDestDir(f.path, destMode),
+        onClash,
+        probeCache: screenProbeCache,
+      });
+      rows.push({ path: f.path, ...o });
+    } catch (err) {
+      rows.push({ path: f.path, error: err.message });
+    }
+  }
+  return { rows };
+});
+
+ipcMain.handle(
+  'batch:start',
+  async (event, { files, format, quality, destMode, onClash = 'replace', trashOriginals = false }) => {
+    if (activeExport || activeBatch) {
+      return {
+        ok: false,
+        error: { code: 'BUSY', message: 'An export is already running. Let it finish first.' },
+      };
+    }
+    const send = (channel, payload) => {
+      if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
+    };
+    const bin = process.platform === 'darwin' ? 'Trash' : 'Recycle Bin';
+    const sameFile = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+    let cancelled = false;
+    let current = null;
+    activeBatch = {
+      cancel() {
+        cancelled = true;
+        current?.cancel?.();
+      },
+    };
+    const releaseAwake = keepAwake();
+    log.info('Batch started', { files: files.length, format, quality, destMode, onClash, trashOriginals });
+
+    const results = [];
+    try {
+      for (const [index, f] of files.entries()) {
+        if (cancelled) {
+          results.push({ index, state: 'skipped' });
+          send('batch:progress', results.at(-1));
+          continue;
+        }
+        send('batch:progress', { index, state: 'working', percent: 0 });
+        let result;
+        try {
+          current = exporter.runExport({
+            jobs: [batchJob(f)],
+            format,
+            quality,
+            onClash,
+            destDir: batchDestDir(f.path, destMode),
+            tmpRoot: exportTmpRoot(),
+            trash: (p) => shell.trashItem(p),
+            onProgress: ({ percent }) => send('batch:progress', { index, state: 'working', percent }),
+          });
+          const r = await current;
+          for (const p of r.replaced) fs.rmSync(proxyPathFor(p), { force: true });
+          const outBytes = r.files.reduce(
+            (sum, p) => sum + (fs.statSync(p, { throwIfNoEntry: false })?.size ?? 0),
+            0,
+          );
+
+          // "Move the originals to the Recycle Bin afterwards" — only once
+          // this file's conversion is safely in place, and never the new file.
+          let originalNote = null;
+          let originalTrashed = r.replaced.some((p) => sameFile(p, f.path));
+          if (
+            trashOriginals &&
+            !originalTrashed &&
+            fs.existsSync(f.path) &&
+            !r.files.some((p) => sameFile(p, f.path))
+          ) {
+            try {
+              await shell.trashItem(f.path);
+              originalTrashed = true;
+            } catch (err) {
+              originalNote = `The original couldn’t be moved to the ${bin} (${err.message}).`;
+            }
+          }
+          result = {
+            index,
+            state: 'done',
+            files: r.files,
+            replaced: r.replaced,
+            keptBoth: r.keptBoth,
+            outBytes,
+            originalTrashed,
+            originalNote,
+          };
+        } catch (err) {
+          if (err.code === 'CANCELLED') {
+            cancelled = true;
+            result = { index, state: 'cancelled' };
+          } else {
+            result = { index, state: 'failed', ...exporter.describeError(err) };
+            log.error(`Batch: ${path.basename(f.path)} failed`, result);
+          }
+        }
+        results.push(result);
+        send('batch:progress', result);
+      }
+    } finally {
+      activeBatch = null;
+      current = null;
+      forgetProbes();
+      releaseAwake();
+    }
+    const count = (state) => results.filter((r) => r.state === state).length;
+    log.info('Batch finished', { done: count('done'), failed: count('failed'), cancelled });
+    send('batch:done', { results, cancelled });
+    return { ok: true, results, cancelled };
+  },
+);
+
+ipcMain.handle('batch:cancel', async () => {
+  activeBatch?.cancel();
+  return { ok: true };
+});
+
+// Show a converted file in Explorer / Finder.
+ipcMain.handle('batch:reveal', async (_event, filePath) => {
+  if (filePath && fs.existsSync(filePath)) shell.showItemInFolder(filePath);
+  else if (filePath) await shell.openPath(path.dirname(filePath));
+});
+
+// --- the menu bar ------------------------------------------------
+//
+// Replaces Electron's stock menu (which had developer items like "Toggle
+// Developer Tools"). Batch Convert lives here on purpose: it's a power
+// feature, and the main screen stays Rip → Trim → Export.
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const toPage = (channel) => () => {
+    if (!mainWindow) return;
+    mainWindow.show();
+    mainWindow.webContents.send(channel);
+  };
+  const template = [
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Batch Convert…', accelerator: 'CmdOrCtrl+B', click: toPage('menu:batch') },
+        { type: 'separator' },
+        { label: 'Show Log', click: () => openLog() },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit', label: 'Exit' },
+      ],
+    },
+    { role: 'editMenu' }, // copy / paste in the rename boxes
+    {
+      label: 'View',
+      submenu: [
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        // For working on the app itself, never in the installed copy.
+        ...(app.isPackaged ? [] : [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }]),
+      ],
+    },
+    { role: 'windowMenu' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 // --- the log + self-check ----------------------------------------
 
 // Opens the log file in the system's viewer (Notepad on Windows, Console
 // on a Mac); if that fails, shows it in Explorer / Finder instead.
-ipcMain.handle('app:showLog', async () => {
+ipcMain.handle('app:showLog', () => openLog());
+
+async function openLog() {
   const file = log.path();
   if (!fs.existsSync(file)) log.info('Log opened');
   const problem = await shell.openPath(file);
@@ -757,7 +1005,7 @@ ipcMain.handle('app:showLog', async () => {
   log.warn('Couldn’t open the log file directly', problem);
   shell.showItemInFolder(file);
   return { ok: true, path: file };
-});
+}
 
 // Run a bundled tool with -version: proves it's there, allowed to run
 // (signed, right processor type) and working.
@@ -842,8 +1090,9 @@ app.whenReady().then(() => {
   registerUpdater({
     getWindow: () => mainWindow,
     // Restarting mid-rip or mid-export would throw that work away.
-    isBusy: () => !!activeRip || !!activeExport,
+    isBusy: () => !!activeRip || !!activeExport || !!activeBatch,
   });
+  buildMenu();
   createWindow();
   logStartup().catch((err) => log.error('Startup check failed', err));
   app.on('activate', () => {
@@ -862,6 +1111,7 @@ app.on('before-quit', () => {
   quitting = true;
   activeRip?.cancel?.();
   activeExport?.cancel?.();
+  activeBatch?.cancel?.();
   for (const job of activeProxies.values()) job.cancel?.();
 });
 

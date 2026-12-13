@@ -37,6 +37,10 @@ exporting. It's meant for making personal backups of discs you own.
 - MKV, MP4 or MOV, at Full Lossless, High, Medium or Small, with an
   estimated size for each. Full Lossless copies the original streams
   untouched (MKV only).
+- Keeps every audio track (surround stays surround) and every subtitle
+  track. The only exceptions are shown on screen before you start: disc
+  subtitles are pictures, which MP4 / MOV can't hold (choose MKV), and a
+  merged export can only join tracks that every clip has.
 - If a file with the same name is already in the folder, the screen says so
   before you start and offers **Replace** (the old file goes to the Recycle
   Bin / Trash) or **Keep both** ("Name (2)"). You can convert a video and
@@ -47,6 +51,17 @@ exporting. It's meant for making personal backups of discs you own.
   words, with the technical detail under "Show details".
 - Optionally deletes the ripped files afterwards (only files the app made,
   and never a file the export just wrote).
+
+**Batch Convert** (File → Batch Convert…, Ctrl+B / Cmd+B)
+- Pick a pile of videos, choose format, quality and where to save once, and
+  let it work through them one at a time — for "make all of these smaller".
+- Save next to each original or all into one folder; Replace or Keep both
+  when a name is taken (Replace with the same name and format converts in
+  place). Optionally move each original to the Recycle Bin / Trash once its
+  new version is done.
+- Each file is finished and saved before the next starts, so one failure
+  never costs the others, and the rest carry on. The summary lists what
+  failed and why.
 
 Also: one-click disc eject, **Check for updates** inside the installed
 Windows app, and **Show log** (top-right corner) for when something goes
@@ -162,8 +177,9 @@ won't restart mid-rip or mid-export.
 - `scripts/before-pack-mac.js` — swaps in a genuine Apple Silicon ffprobe
   for the Mac build (the ffprobe-static package's "arm64" copy is really an
   Intel program, which a Mac without Rosetta refuses).
+- `src/tracks.js` — which audio / subtitle tracks an export keeps.
 - `src/renderer/` — the UI: one module per screen (`rip.js`, `trim.js`,
-  `export.js`), the shared project model (`project.js`, `store.js`,
+  `export.js`, `batch.js`), the shared project model (`project.js`, `store.js`,
   `sources.js`) and `disc-classify.js` (movie / TV / unsure guess).
 - `disc-pipeline-app-brief.md` and `mockups/` — the original design brief and
   static mockups. The app has since moved on in places (for example the Rip
