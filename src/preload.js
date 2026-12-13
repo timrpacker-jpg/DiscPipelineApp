@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('discPipeline', {
   // export
   getExportDirStatus: () => ipcRenderer.invoke('export:dirStatus'),
   checkExportSpace: (neededBytes) => ipcRenderer.invoke('export:checkSpace', neededBytes),
+  checkExportNames: (opts) => ipcRenderer.invoke('export:checkNames', opts),
   chooseExportDir: () => ipcRenderer.invoke('export:chooseDir'),
   startExport: (opts) => ipcRenderer.invoke('export:start', opts),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),

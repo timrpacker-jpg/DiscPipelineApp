@@ -37,7 +37,16 @@ exporting. It's meant for making personal backups of discs you own.
 - MKV, MP4 or MOV, at Full Lossless, High, Medium or Small, with an
   estimated size for each. Full Lossless copies the original streams
   untouched (MKV only).
-- Optionally deletes the ripped files afterwards (only files the app made).
+- If a file with the same name is already in the folder, the screen says so
+  before you start and offers **Replace** (the old file goes to the Recycle
+  Bin / Trash) or **Keep both** ("Name (2)"). You can convert a video and
+  save it back over itself, smaller.
+- Files are written under a temporary name and only take their real name
+  once the whole export has finished, so a failed or cancelled export leaves
+  the folder exactly as it was. A failure says what went wrong in plain
+  words, with the technical detail under "Show details".
+- Optionally deletes the ripped files afterwards (only files the app made,
+  and never a file the export just wrote).
 
 Also: one-click disc eject, **Check for updates** inside the installed
 Windows app, and **Show log** (top-right corner) for when something goes

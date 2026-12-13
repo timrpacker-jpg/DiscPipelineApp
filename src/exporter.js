@@ -52,16 +52,101 @@ function safeName(name) {
   );
 }
 
-// Disambiguate identical names within one export.
-function uniqueNames(jobs, ext, destDir) {
-  const seen = new Map();
+// Windows and (by default) macOS treat "Film.MP4" and "film.mp4" as the
+// same file.
+function pathKey(p) {
+  const abs = path.resolve(p);
+  return process.platform === 'linux' ? abs : abs.toLowerCase();
+}
+
+// Decide every output's final file name before anything is written.
+//
+// `onClash` is what to do when a file with that name is already in the
+// folder: 'replace' (the old one goes to the Recycle Bin / Trash once the
+// new one has finished) or 'keep' (save the new one as "Name (2)").
+// Two outputs of the SAME export never share a name either way.
+//
+// Each planned output says whether it `replaces` an existing file, whether
+// that file `isSource` (one of the videos this export reads), and, when
+// kept-both pushed it to a new name, `renamedFrom`.
+function planOutputs(jobs, ext, destDir, onClash = 'replace') {
+  const taken = new Set();
   return jobs.map((job) => {
-    let base = safeName(job.name);
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    if (n > 1) base = `${base} (${n})`;
-    return { ...job, outPath: path.join(destDir, `${base}.${ext}`) };
+    const base = safeName(job.name);
+    const wanted = `${base}.${ext}`;
+    let n = 1;
+    let outPath;
+    let bumpedForDisk = false;
+    for (;;) {
+      outPath = path.join(destDir, n === 1 ? wanted : `${base} (${n}).${ext}`);
+      if (taken.has(pathKey(outPath))) {
+        n++;
+        continue;
+      }
+      if (onClash === 'keep' && fs.existsSync(outPath)) {
+        bumpedForDisk = true;
+        n++;
+        continue;
+      }
+      break;
+    }
+    taken.add(pathKey(outPath));
+    const replaces = fs.existsSync(outPath);
+    const isSource =
+      replaces && (job.clips ?? []).some((c) => c.srcPath && pathKey(c.srcPath) === pathKey(outPath));
+    return { ...job, outPath, replaces, isSource, renamedFrom: bumpedForDisk ? wanted : null };
   });
+}
+
+// What an export with these settings would write — for the Export screen
+// to warn about name clashes before anything starts.
+function previewOutputs({ jobs, format, quality, destDir, onClash }) {
+  const ext = CONTAINER_EXT[resolveContainer(format, quality)];
+  return planOutputs(jobs, ext, destDir, onClash).map((o) => ({
+    fileName: path.basename(o.outPath),
+    replaces: o.replaces,
+    isSource: o.isSource,
+    renamedFrom: o.renamedFrom,
+  }));
+}
+
+// The first "Name (n).ext" not already in the folder.
+function freePath(outPath) {
+  const ext = path.extname(outPath);
+  const base = outPath.slice(0, -ext.length);
+  for (let n = 2; ; n++) {
+    const p = `${base} (${n})${ext}`;
+    if (!fs.existsSync(p)) return p;
+  }
+}
+
+// --- turning a failure into words --------------------------------
+
+// The raw error is usually ffmpeg's own output, which means nothing to
+// most people. Give the likely cause in a sentence; the raw text stays
+// available under "Show details" (and in the log).
+function describeError(err) {
+  const text = `${err?.code ?? ''} ${err?.message ?? err}`;
+  const mac = process.platform === 'darwin';
+  let message;
+  if (/ENOSPC|No space left/i.test(text)) {
+    message = 'The drive is full — there wasn’t room to finish the file.';
+  } else if (/EBUSY|being used by another process|resource busy/i.test(text)) {
+    message = 'A file is open in another program. Close it and try again.';
+  } else if (/EACCES|EPERM|Permission denied|Operation not permitted/i.test(text)) {
+    message = mac
+      ? 'The app wasn’t allowed to read or save a file there. Check System Settings → Privacy & Security → Files and Folders, or pick another folder.'
+      : 'The app wasn’t allowed to read or save a file there. Pick another folder and try again.';
+  } else if (/ENOENT|No such file or directory/i.test(text)) {
+    message = 'A video this export needs is missing — it may have been moved, renamed, or its drive unplugged.';
+  } else if (/Invalid data found|moov atom not found|Error while decoding|could not find codec/i.test(text)) {
+    message = 'One of the videos couldn’t be read — it may be damaged or incomplete.';
+  } else if (/FFMPEG_NOT_FOUND|FFMPEG_SPAWN_FAILED/.test(text)) {
+    message = 'The app’s video converter couldn’t start.';
+  } else {
+    message = 'Something went wrong while converting.';
+  }
+  return { message, detail: String(err?.message ?? err) };
 }
 
 // --- one ffmpeg run, with progress --------------------------------
@@ -222,7 +307,30 @@ async function writeChapterMeta(job, tmpDir) {
  * @returns a promise resolving to { files: [absolute paths] }.
  *          The promise has `.cancel()`.
  */
-function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
+// Every output is written under a temporary name in the destination folder
+// first (`.Name.exporting-xxxx.ext`), and only becomes "Name.ext" once
+// EVERY output has finished. So a failed or cancelled export leaves the
+// folder exactly as it was, and an export can read a file and replace that
+// same file ("convert this and save it back smaller") — ffmpeg never writes
+// over a video it's still reading. A replaced file goes to the Recycle Bin
+// / Trash via `trash`, never straight to deletion.
+//
+// Resolves { files, replaced, keptBoth }:
+//   files     final paths written
+//   replaced  paths whose old file went to the Recycle Bin / Trash
+//   keptBoth  [{ wanted, savedAs, reason }] — saved under another name,
+//             either because the user chose "Keep both" or because the old
+//             file couldn't be moved aside (open in another program)
+function runExport({
+  jobs,
+  format,
+  quality,
+  destDir,
+  tmpRoot,
+  onProgress,
+  onClash = 'replace',
+  trash,
+}) {
   let currentChild = null;
   let cancelled = false;
   const cleanup = [];
@@ -233,7 +341,15 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
     // mkdir on an existing drive root ("D:\") throws EPERM on Windows.
     if (!fs.existsSync(destDir)) await fsp.mkdir(destDir, { recursive: true });
     const ext = CONTAINER_EXT[resolveContainer(format, quality)];
-    const withPaths = uniqueNames(jobs, ext, destDir);
+    const withPaths = planOutputs(jobs, ext, destDir, onClash).map((job) => {
+      const tmpPath = path.join(
+        destDir,
+        `.${path.basename(job.outPath, `.${ext}`)}.exporting-${crypto.randomBytes(3).toString('hex')}.${ext}`,
+      );
+      // Gone on success too (renamed away), so this only bites on failure.
+      cleanup.push(() => fsp.rm(tmpPath, { force: true }));
+      return { ...job, tmpPath };
+    });
 
     const totalSeconds = withPaths.reduce(
       (sum, j) => sum + j.clips.reduce((s, c) => s + (c.endSeconds - c.startSeconds), 0),
@@ -251,22 +367,31 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
     await fsp.mkdir(tmpDir, { recursive: true });
     cleanup.push(() => fsp.rm(tmpDir, { recursive: true, force: true }));
 
-    const files = [];
-
-    for (const job of withPaths) {
+    for (const [jobIndex, job] of withPaths.entries()) {
       if (cancelled) throw cancelError();
+      try {
+        await exportJob(job, jobIndex);
+      } catch (err) {
+        // Cancel stops ffmpeg mid-file, which ffmpeg reports as a failure.
+        // It isn't one — say "cancelled", not "Export failed".
+        if (cancelled) throw cancelError();
+        if (err.code !== 'CANCELLED') err.fileName = path.basename(job.outPath);
+        throw err;
+      }
+    }
+
+    async function exportJob(job, jobIndex) {
       const chapterMetaPath = await writeChapterMeta(job, tmpDir);
 
       // one clip -> cut straight to the output
       if (job.clips.length === 1) {
-        const { args, dur } = cutArgs(job.clips[0], quality, job.outPath, chapterMetaPath);
+        const { args, dur } = cutArgs(job.clips[0], quality, job.tmpPath, chapterMetaPath);
         await runFfmpeg(args, {
           onChild: (c) => (currentChild = c),
           onSeconds: (s) => report(Math.min(s, dur)),
         });
         doneSeconds += dur;
-        files.push(job.outPath);
-        continue;
+        return;
       }
 
       // multiple clips -> cut each to a segment, then concat. Chapters
@@ -275,7 +400,7 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
       const segPaths = [];
       for (let i = 0; i < job.clips.length; i++) {
         if (cancelled) throw cancelError();
-        const segPath = path.join(tmpDir, `seg-${files.length}-${i}.${ext}`);
+        const segPath = path.join(tmpDir, `seg-${jobIndex}-${i}.${ext}`);
         const { args, dur } = cutArgs(job.clips[i], quality, segPath);
         await runFfmpeg(args, {
           onChild: (c) => (currentChild = c),
@@ -286,7 +411,7 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
       }
 
       if (cancelled) throw cancelError();
-      const listPath = path.join(tmpDir, `list-${files.length}.txt`);
+      const listPath = path.join(tmpDir, `list-${jobIndex}.txt`);
       await fsp.writeFile(
         listPath,
         segPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'),
@@ -304,13 +429,54 @@ function runExport({ jobs, format, quality, destDir, tmpRoot, onProgress }) {
         // make the "none" case explicit rather than relying on that.
         concatArgs.push('-map_chapters', '-1');
       }
-      concatArgs.push('-c', 'copy', job.outPath);
+      concatArgs.push('-c', 'copy', job.tmpPath);
       await runFfmpeg(concatArgs, { onChild: (c) => (currentChild = c) });
-      files.push(job.outPath);
+    }
+
+    // Everything converted. Only now touch the real file names: move each
+    // replaced file to the Recycle Bin / Trash, then give the new file its
+    // name. Done for all outputs at the end, not per output, because a
+    // later output may still have been reading a file an earlier one
+    // replaces.
+    if (cancelled) throw cancelError();
+    const files = [];
+    const replaced = [];
+    const keptBoth = withPaths
+      .filter((j) => j.renamedFrom)
+      .map((j) => ({ wanted: j.renamedFrom, savedAs: path.basename(j.outPath), reason: 'kept both' }));
+    try {
+      for (const job of withPaths) {
+        let finalPath = job.outPath;
+        if (fs.existsSync(finalPath)) {
+          try {
+            // "Keep both" never replaces, even a file that turned up mid-export.
+            if (onClash === 'keep') throw new Error('a file with that name appeared during the export');
+            if (!trash) throw new Error('No Recycle Bin available.');
+            await trash(finalPath);
+            replaced.push(finalPath);
+          } catch (err) {
+            // Couldn't move the old one aside (usually: open in another
+            // program). Don't lose the new one — keep both.
+            finalPath = freePath(job.outPath);
+            keptBoth.push({
+              wanted: path.basename(job.outPath),
+              savedAs: path.basename(finalPath),
+              reason: `the old file couldn’t be moved to the ${process.platform === 'darwin' ? 'Trash' : 'Recycle Bin'} (${err.message})`,
+            });
+          }
+        }
+        await fsp.rename(job.tmpPath, finalPath);
+        files.push(finalPath);
+      }
+    } catch (err) {
+      // Past the point of "nothing changed" — some files may already be in
+      // place. Say so rather than promising an untouched folder.
+      err.folderChanged = files.length > 0 || replaced.length > 0;
+      throw err;
     }
 
     onProgress?.({ percent: 100 });
-    return { files };
+    return { files, replaced, keptBoth };
   })();
 
   const settled = promise.finally(async () => {
@@ -358,4 +524,13 @@ function estimateBytes({ clips, sources, quality }) {
   return bps * totalSec;
 }
 
-module.exports = { runExport, estimateBytes, QUALITY, resolveContainer };
+module.exports = {
+  runExport,
+  previewOutputs,
+  describeError,
+  estimateBytes,
+  QUALITY,
+  resolveContainer,
+  // for tests
+  planOutputs,
+};

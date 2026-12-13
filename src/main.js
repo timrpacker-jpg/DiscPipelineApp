@@ -69,6 +69,9 @@ const mediaFiles = new Map();
 
 const proxyDir = () => path.join(app.getPath('userData'), 'proxies');
 const exportTmpRoot = () => path.join(app.getPath('userData'), 'export-tmp');
+// A source's preview proxy, named after its path (see proxy:generate).
+const proxyPathFor = (srcPath) =>
+  path.join(proxyDir(), `${crypto.createHash('sha1').update(srcPath).digest('hex').slice(0, 16)}.mp4`);
 
 // Preview proxies and export scratch files are disposable — this is a
 // quick, no-save app. Wipe them on the way out (best effort; a file still
@@ -585,8 +588,7 @@ ipcMain.handle('proxy:generate', async (event, { sourceId, srcPath, durationSeco
     // Deterministic name keyed by the source path, so re-adding the same
     // file reuses its proxy instead of rebuilding it. (Keyed on path only
     // — a size that shifts mid-write must not spawn a second proxy.)
-    const key = crypto.createHash('sha1').update(srcPath).digest('hex').slice(0, 16);
-    const destPath = path.join(proxyDir(), `${key}.mp4`);
+    const destPath = proxyPathFor(srcPath);
 
     if (fs.existsSync(destPath)) {
       send({ sourceId, percent: 100 });
@@ -663,8 +665,26 @@ ipcMain.handle('export:chooseDir', async () => {
   };
 });
 
+// What the export would write, and which names are already taken in the
+// folder — so the Export screen can ask "replace or keep both?" BEFORE
+// anything starts. Nothing is written.
+ipcMain.handle('export:checkNames', async (_event, { jobs, format, quality, onClash }) => {
+  const { exportDir } = settings.load();
+  try {
+    return {
+      ok: true,
+      exportDir,
+      outputs: exporter.previewOutputs({ jobs, format, quality, destDir: exportDir, onClash }),
+    };
+  } catch (err) {
+    log.warn('Couldn’t check export names', err);
+    return { ok: false, exportDir, outputs: [] };
+  }
+});
+
 // jobs: [{ name, clips: [{ srcPath, startSeconds, endSeconds }] }]
-ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
+// onClash: 'replace' | 'keep' — see src/exporter.js
+ipcMain.handle('export:start', async (event, { jobs, format, quality, onClash = 'replace' }) => {
   if (activeExport) {
     return { ok: false, error: { code: 'BUSY', message: 'Already exporting.' } };
   }
@@ -674,22 +694,37 @@ ipcMain.handle('export:start', async (event, { jobs, format, quality }) => {
   };
 
   const releaseAwake = keepAwake();
-  log.info('Export started', { files: jobs?.length ?? 0, format, quality, exportDir });
+  log.info('Export started', { files: jobs?.length ?? 0, format, quality, onClash, exportDir });
   try {
     activeExport = exporter.runExport({
       jobs,
       format,
       quality,
+      onClash,
       destDir: exportDir,
       tmpRoot: path.join(app.getPath('userData'), 'export-tmp'),
       onProgress: (p) => send('export:progress', p),
+      // Replaced files go to the Recycle Bin / Trash, never straight to deletion.
+      trash: (filePath) => shell.trashItem(filePath),
     });
-    const { files } = await activeExport;
-    log.info('Export finished', { files: files.length });
-    send('export:done', { files, destDir: exportDir });
-    return { ok: true, files, destDir: exportDir };
+    const { files, replaced, keptBoth } = await activeExport;
+    // A replaced file may have had a preview built from its OLD contents;
+    // drop it so the new file gets a fresh one if it's added again.
+    for (const p of replaced) fs.rmSync(proxyPathFor(p), { force: true });
+    log.info('Export finished', { files: files.length, replaced, keptBoth });
+    const result = { files, replaced, keptBoth, destDir: exportDir };
+    send('export:done', result);
+    return { ok: true, ...result };
   } catch (err) {
-    const payload = { code: err.code ?? 'EXPORT_FAILED', message: err.message };
+    const payload =
+      err.code === 'CANCELLED'
+        ? { code: 'CANCELLED', message: err.message }
+        : {
+            code: err.code ?? 'EXPORT_FAILED',
+            ...exporter.describeError(err),
+            fileName: err.fileName ?? null,
+            folderChanged: !!err.folderChanged,
+          };
     (payload.code === 'CANCELLED' ? log.info : log.error)('Export stopped', payload);
     send('export:error', payload);
     return { ok: false, error: payload };

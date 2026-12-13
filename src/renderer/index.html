@@ -540,6 +540,16 @@
               <button class="dest-change" id="btn-change-export-dir">Change</button>
             </div>
 
+            <!-- a file with the same name is already in the folder -->
+            <div class="clash-note" id="export-clash" hidden>
+              <div class="clash-text" id="export-clash-text">—</div>
+              <div class="format-toggle clash-toggle" id="export-clash-choice">
+                <button class="format-opt selected" data-clash="replace">Replace</button>
+                <button class="format-opt" data-clash="keep">Keep both</button>
+              </div>
+              <div class="clash-sub" id="export-clash-sub">—</div>
+            </div>
+
             <div class="options">
               <div class="option-row">
                 <div>
@@ -614,7 +624,15 @@
             </div>
             <div class="movie-title">Export failed</div>
             <div class="state-note" id="export-error-detail">—</div>
-            <button class="link-btn" id="btn-export-retry">Back</button>
+            <div class="state-sub" id="export-error-file" hidden></div>
+            <div class="state-sub" id="export-error-folder">Nothing in your export folder was changed.</div>
+            <details class="error-details" id="export-error-more" hidden>
+              <summary>Show details</summary>
+              <pre id="export-error-tech"></pre>
+              <div class="error-details-note">The same details are in the log (Show log, top right).</div>
+            </details>
+            <button class="btn-primary" id="btn-export-try-again">Try again</button>
+            <button class="link-btn" id="btn-export-retry">Back to settings</button>
           </div>
         </div>
       </div>

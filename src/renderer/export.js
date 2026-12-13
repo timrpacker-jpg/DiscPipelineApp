@@ -25,7 +25,12 @@
   // setup form as if nothing had happened.
   let phase = 'idle'; // 'idle' | 'exporting' | 'done' | 'error'
 
-  const choice = { format: 'mkv', quality: 'high', cleanupSources: false };
+  // onClash: what to do when a file with the output's name is already in
+  // the folder — 'replace' (old file to the Recycle Bin / Trash) or 'keep'
+  // (save as "Name (2)"). Only matters when the screen shows a clash, and
+  // the screen always shows it before Export is clicked.
+  const choice = { format: 'mkv', quality: 'high', cleanupSources: false, onClash: 'replace' };
+  const BIN = /Mac/i.test(navigator.platform) ? 'Trash' : 'Recycle Bin';
   // Set by the Rip screen's "Rip and Export" panel — those settings were
   // already chosen before ripping started, so the next time this screen
   // shows, skip the setup form entirely and just run.
@@ -60,6 +65,90 @@
       return { name: c.name, clips: [c] };
     });
   }
+
+  // The jobs as the main process wants them.
+  const jobsForMain = (jobs) =>
+    jobs.map((j) => ({
+      name: j.name,
+      clips: j.clips.map((c) => ({
+        srcPath: c.srcPath,
+        startSeconds: c.startSeconds,
+        endSeconds: c.endSeconds,
+        chapterOffsets: c.chapterOffsets,
+      })),
+    }));
+
+  // --- name clashes ------------------------------------------
+  // Asked of the main process (it can see the folder): which outputs would
+  // replace a file already there, and what "Keep both" would call them.
+  let clashes = []; // outputs that would replace an existing file
+  let keepRenames = []; // what "Keep both" would save them as
+  let clashSeq = 0;
+
+  async function refreshClashes() {
+    const seq = ++clashSeq;
+    const jobs = buildJobs();
+    let replaceOuts = [];
+    let keepOuts = [];
+    if (jobs.length && exportDir) {
+      const opts = { jobs: jobsForMain(jobs), format: choice.format, quality: choice.quality };
+      [replaceOuts, keepOuts] = await Promise.all(
+        ['replace', 'keep'].map((onClash) =>
+          api
+            .checkExportNames({ ...opts, onClash })
+            .then((r) => r?.outputs ?? [])
+            .catch(() => []),
+        ),
+      );
+    }
+    if (seq !== clashSeq) return; // settings changed while we were asking
+    clashes = replaceOuts.filter((o) => o.replaces);
+    keepRenames = keepOuts.filter((o) => o.renamedFrom);
+    renderClash();
+  }
+
+  function renderClash() {
+    const box = $('export-clash');
+    box.hidden = clashes.length === 0;
+    if (!clashes.length) {
+      $('btn-export').textContent = 'Export';
+      return;
+    }
+    const one = clashes.length === 1;
+    const where = escapeHtml(folderName(exportDir));
+    $('export-clash-text').innerHTML = one
+      ? `<b>${escapeHtml(clashes[0].fileName)}</b> is already in ${where}.`
+      : `<b>${clashes.length} files</b> with these names are already in ${where}: ` +
+        clashes.map((c) => escapeHtml(c.fileName)).join(', ') + '.';
+
+    for (const btn of $('export-clash-choice').children) {
+      btn.classList.toggle('selected', btn.dataset.clash === choice.onClash);
+    }
+
+    if (choice.onClash === 'replace') {
+      let text =
+        `The old ${one ? 'file goes' : 'files go'} to the ${BIN} once the new ` +
+        `${one ? 'one has' : 'ones have'} finished — nothing changes if the export fails.`;
+      if (clashes.some((c) => c.isSource)) {
+        text +=
+          ' This includes the video you’re exporting from: it’s swapped for the new ' +
+          'version and removed from Trim.';
+      }
+      $('export-clash-sub').textContent = text;
+      $('btn-export').textContent = 'Export and Replace';
+    } else {
+      $('export-clash-sub').innerHTML =
+        'Saved as ' + keepRenames.map((r) => `<b>${escapeHtml(r.fileName)}</b>`).join(', ') + ' instead.';
+      $('btn-export').textContent = 'Export';
+    }
+  }
+
+  $('export-clash-choice').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-clash]');
+    if (!btn) return;
+    choice.onClash = btn.dataset.clash;
+    renderClash();
+  });
 
   // Lossless can only stream-copy-concat clips whose sources share a codec.
   function losslessMergeConflict(jobs) {
@@ -141,6 +230,7 @@
     }
 
     $('btn-export').disabled = !!conflict || spaceBad || !exportDir;
+    refreshClashes();
   }
 
   // rough re-encode speed: multiple of realtime it takes to encode
@@ -233,18 +323,39 @@
     $('export-bar').style.width = `${percent}%`;
     $('export-percent').textContent = `${percent}%`;
   });
-  api.onExportError((e) => {
+  // A plain headline, which file it was on, whether the folder was touched,
+  // and the raw technical text folded away under "Show details".
+  function showError(e) {
     phase = 'error';
-    $('export-error-detail').textContent = e.message;
+    $('export-error-detail').textContent = e?.message || 'Something went wrong.';
+    $('export-error-file').hidden = !e?.fileName;
+    $('export-error-file').textContent = e?.fileName ? `While making “${e.fileName}”.` : '';
+    $('export-error-folder').textContent = e?.folderChanged
+      ? 'Some files may already have been saved or replaced — check the folder.'
+      : 'Nothing in your export folder was changed.';
+    const tech = e?.detail && e.detail !== e.message ? e.detail : '';
+    $('export-error-more').hidden = !tech;
+    $('export-error-more').open = false;
+    $('export-error-tech').textContent = tech;
     showState('error');
+  }
+
+  api.onExportError((e) => {
+    if (e?.code === 'CANCELLED') return; // Cancel already put the form back
+    showError(e);
   });
 
   // Shared by the setup form's Export button AND the "Rip and Export"
   // auto-run path (queueAutoRun, below) — same run, same jobs, same
   // progress/done/error handling either way.
-  async function runExport() {
+  //
+  // `auto`: the Rip and Export path, where nobody is looking at this screen
+  // to confirm a replace — there, a name clash always keeps both.
+  let lastRunAuto = false;
+  async function runExport({ auto = false } = {}) {
     const jobs = buildJobs();
     if (!jobs.length) return;
+    lastRunAuto = auto;
 
     phase = 'exporting';
     showState('exporting');
@@ -256,17 +367,10 @@
         : 'Re-encoding — this can take a while.';
 
     const result = await api.startExport({
-      jobs: jobs.map((j) => ({
-        name: j.name,
-        clips: j.clips.map((c) => ({
-          srcPath: c.srcPath,
-          startSeconds: c.startSeconds,
-          endSeconds: c.endSeconds,
-          chapterOffsets: c.chapterOffsets,
-        })),
-      })),
+      jobs: jobsForMain(jobs),
       format: choice.format,
       quality: choice.quality,
+      onClash: auto ? 'keep' : choice.onClash,
     });
 
     if (!result.ok) {
@@ -274,26 +378,63 @@
         phase = 'idle';
         return showState('setup');
       }
-      phase = 'error';
-      $('export-error-detail').textContent = result.error.message;
-      return showState('error');
+      return showError(result.error);
     }
 
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const n = result.files.length;
-    let doneText = `${n} file${n === 1 ? '' : 's'} saved to ${folderName(result.destDir)}`;
+    let doneText = `${plural(n, 'file')} saved to ${folderName(result.destDir)}`;
+    const replaced = result.replaced ?? [];
+    if (replaced.length) {
+      doneText += ` · ${plural(replaced.length, 'old file')} moved to the ${BIN}`;
+    }
+
+    // A source whose file was just replaced now points at a different
+    // (usually shorter) video, so its cuts no longer match — take it out.
+    const removedFromTrim = removeReplacedSources(replaced);
+    if (removedFromTrim) {
+      doneText += ` · ${plural(removedFromTrim, 'replaced video')} removed from Trim`;
+    }
 
     if (choice.cleanupSources) {
-      const removedCount = await cleanupRippedSources();
+      const removedCount = await cleanupRippedSources(result.files);
       if (removedCount != null) {
-        doneText += ` · ${removedCount} ripped file${removedCount === 1 ? '' : 's'} removed`;
+        doneText += ` · ${plural(removedCount, 'ripped file')} removed`;
       }
     }
 
+    const lines = [escapeHtml(doneText)];
+    for (const k of result.keptBoth ?? []) {
+      lines.push(
+        k.reason === 'kept both'
+          ? `Saved as <b>${escapeHtml(k.savedAs)}</b> — ${escapeHtml(k.wanted)} was already there.`
+          : `Saved as <b>${escapeHtml(k.savedAs)}</b> because ${escapeHtml(k.reason)}.`,
+      );
+    }
+
     phase = 'done';
-    $('done-sub').textContent = doneText;
+    $('done-sub').innerHTML = lines.join('<br>');
     showState('done');
   }
-  $('btn-export').addEventListener('click', runExport);
+  $('btn-export').addEventListener('click', () => runExport());
+
+  // Windows and macOS file names aren't case-sensitive.
+  const samePathKey = (p) => String(p).replace(/\\/g, '/').toLowerCase();
+
+  function removeReplacedSources(replacedPaths) {
+    if (!replacedPaths.length) return 0;
+    const project = Store.project;
+    const gone = new Set(replacedPaths.map(samePathKey));
+    let removed = 0;
+    for (const source of [...project.sources]) {
+      if (source.filePath && gone.has(samePathKey(source.filePath))) {
+        P.removeSource(project, source.id);
+        removed++;
+      }
+    }
+    if (removed) Store.touch();
+    return removed;
+  }
 
   // Deletes the original ripped file for every disc-sourced source in the
   // project (every clip just got exported, per-segment or merged — either
@@ -302,9 +443,14 @@
   // that no longer exist. Never touches a source added via "Add Video
   // Files" — those are the user's own, not something this app produced.
   // Returns how many were actually removed, or null if none applied.
-  async function cleanupRippedSources() {
+  // `keepPaths`: what this export just wrote — never deleted, even if one
+  // of them now sits where a ripped file used to be (a replace).
+  async function cleanupRippedSources(keepPaths = []) {
     const project = Store.project;
-    const ripped = project.sources.filter((s) => s.kind === 'disc' && s.filePath);
+    const keep = new Set(keepPaths.map(samePathKey));
+    const ripped = project.sources.filter(
+      (s) => s.kind === 'disc' && s.filePath && !keep.has(samePathKey(s.filePath)),
+    );
     if (!ripped.length) return null;
 
     const { failed } = await api.deleteFiles(ripped.map((s) => s.filePath));
@@ -330,9 +476,12 @@
     phase = 'idle';
     window.Router.go('trim');
   });
-  $('btn-export-retry').addEventListener('click', () => {
+  $('btn-export-try-again').addEventListener('click', () => runExport({ auto: lastRunAuto }));
+  $('btn-export-retry').addEventListener('click', async () => {
     phase = 'idle';
     showState('setup');
+    await refreshDir();
+    render(); // re-checks names: the folder may have changed since
   });
 
   // --- register -----------------------------------------
@@ -352,7 +501,7 @@
       if (pendingAutoRun) {
         Object.assign(choice, pendingAutoRun);
         pendingAutoRun = null;
-        runExport();
+        runExport({ auto: true });
         return;
       }
       showState('setup');
